@@ -405,7 +405,7 @@ static const char* const kWifiApKept="/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi
 static const unsigned kWifiAdapterModel=6076, kWifiSsidModel=6077, kWifiPasswordModel=6078;
 static const unsigned kWifiIpModel=6079, kSshPageModel=6075;
 static const unsigned kSshPortModel=6080, kSshPasswordModel=6081, kSshGenButtonModel=6082;
-static const unsigned kSshGenAction=4476;
+static const unsigned kSshGenAction=4483;
 
 // Parse "key value\n" format: returns the value for key into out, "" if missing
 static inline void wifiApField(const char* text, const char* key, char* out, size_t size) {

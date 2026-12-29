@@ -1,0 +1,17 @@
+FROM andreluizpd/qnx-qcc-docker:6.5.0 AS qnx-sdk
+
+FROM centos:6
+COPY --from=qnx-sdk /opt/qnx650 /opt/qnx650
+
+ENV NBT_QNX650=/opt/qnx650
+ENV QNX_HOST=/opt/qnx650/host/linux/x86
+ENV QNX_TARGET=/opt/qnx650/target/qnx6
+ENV QNX_CONFIGURATION=/etc/qnx
+ENV PATH=/opt/qnx650/host/linux/x86/usr/bin:$PATH
+
+RUN mkdir -p /etc/qnx/license && \
+    yum install -y git python3 make wget tar gzip && \
+    yum clean all
+
+WORKDIR /build
+ENTRYPOINT ["/bin/bash"]

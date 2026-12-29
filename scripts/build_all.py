@@ -229,7 +229,7 @@ def main():
 
     if (ROOT / ".local").is_dir() and not local_setup.LOCAL.exists():
         raise SystemExit("the private files folder is called local now (it was .local): ren .local local")
-    if not local_setup.checklist():
+    if not local_setup.checklist(install=args.install):
         raise SystemExit("missing files in local (above): nothing built")
     if (args.coding or args.chairplay or args.headless or args.hook) and not args.emulator:
         raise SystemExit("--coding, --chairplay, --headless, --hook: only with --emulator")
