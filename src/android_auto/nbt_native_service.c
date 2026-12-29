@@ -272,11 +272,11 @@ static void report(const char* state, unsigned session)
     struct statvfs ram;
     FILE* f;
     if (statvfs(".", &ram) || ram.f_bavail < ram.f_blocks / 2) {   /* first: on a full disk the state could not be written */
-        log_limit(".", "", 6 << 20);
-        log_limit("..", "nbt-", 2 << 20);   /* /fs/ram3: nbt-cluster.log, nbt-aa-plugin.log */
+        log_limit(".", "", 4 << 20);
+        log_limit("..", "nbt-", 1 << 20);   /* /fs/ram3: nbt-cluster.log, nbt-aa-plugin.log */
     }
     if (g_log_dir)
-        log_limit(g_log_dir, "", 10 << 20);
+        log_limit(g_log_dir, "", 5 << 20);
     f = fopen("status.tmp", "w");
     if (f) {
         fprintf(f, "pid=%d\nstate=%s\nsession=%u\nphone=%d\nreboot=%d\n", (int)getpid(), state, session,
