@@ -1085,10 +1085,12 @@ public:
     TargetPoll target;
     KeyWatch keyWatch;
     HoldSlot slots[kHoldCount];
+    long long sshShownPasswordMs;
+    unsigned shownWifiHash, shownSshHash;
     Entry():app(0),stopping(false),polling(false),running(false),linesOff(0),arriving(0),behindOffMs(0),behindArrival(false),focusMask(0),visibleMask(0),menuMask(0),
             shownText(0),shownListenText(0),shownTitle(0),shownListen(-1),shownListenEnabled(-1),shownStepping(-1),window(0),holds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),
             backAdvanced(~0u,"back to the page before (BACK), a menu page has the focus"),backAbout(16,"back to the about page (BACK), there"),backDr(512,"back to the dead reckoning page (BACK), there"),showUntilMs(0),showRetryAtMs(0),showAnyway(false) {
-        checker.e=this; verifier.e=this; redirectCheck.e=this; target.e=this; keyWatch.e=this; backAdvanced.e=this; backAbout.e=this; backDr.e=this; shownDrReset=-1;
+        checker.e=this; verifier.e=this; redirectCheck.e=this; target.e=this; keyWatch.e=this; backAdvanced.e=this; backAbout.e=this; backDr.e=this; shownDrReset=-1; sshShownPasswordMs=0; shownWifiHash=0; shownSshHash=0;
         shownStep[0]=0;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
         for(int i=0;i<kBoxCount;++i){shownBox[i]=-1;boxSlots[i].e=this;boxSlots[i].i=i;}
@@ -1139,6 +1141,7 @@ public:
             shownListenText=0;shownListen=shownListenEnabled=-1;
             for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;
             for(int i=0;i<kGreyedCount;++i)shownGreyed[i]=-1;
+            shownWifiHash=0;shownSshHash=0;
             for(int c=0;c<kChoiceCount;++c)if(menuMask&kRowPage[c])shownChoice[c]=shownRow[c]=-1;   // a row's list and its options: on the row's page only (no table is freed)
             shownGain=shownDpi=-1;
             if(menuMask&kOverlayPageBit)shownOverlayRow=-1;
@@ -1306,41 +1309,57 @@ public:
     // Wireless page (71): Wi-Fi adapter, SSID, password and IP address labels
     void wifiInfoModels(bool force) {
         char adapter[64], ssid[64], password[128];
-        const bool up=settings::wifiApInfo(adapter,ssid,password);
+        bool active=false;
+        const bool up=settings::wifiApInfo(adapter,ssid,password,&active);
+        unsigned h=2166136261u;
+        for(const char* s=adapter;*s;++s)h=(h^(unsigned char)*s)*16777619u;
+        for(const char* s=ssid;*s;++s)h=(h^(unsigned char)*s)*16777619u;
+        h=(h^(up?1u:2u))*16777619u;
+        h=(h^(active?3u:4u))*16777619u;
+        if(!force&&h==shownWifiHash)return;
+        shownWifiHash=h;
         char adapterLine[80], ssidLine[80], passwordLine[160], ipLine[48];
+        const char* tag=active?" (active)":" (saved)";
         if(!up) {
             snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: (not found)");
             snprintf(ssidLine,sizeof(ssidLine),"Network name: (not connected)");
             snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: (not connected)");
             snprintf(ipLine,sizeof(ipLine),"IP address: (not connected)");
         } else {
-            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s",adapter[0]?adapter:"connected");
+            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s%s",adapter[0]?adapter:"connected",tag);
             snprintf(ssidLine,sizeof(ssidLine),"Network name: %s",ssid);
             snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: %s",password);
-            snprintf(ipLine,sizeof(ipLine),"IP address: 192.168.105.1");
+            snprintf(ipLine,sizeof(ipLine),active?"IP address: 192.168.105.1":"IP address: (not active)");
         }
-        (void)force;
         app->updateModel(settings::kWifiAdapterModel,adapterLine);
         app->updateModel(settings::kWifiSsidModel,ssidLine);
         app->updateModel(settings::kWifiPasswordModel,passwordLine);
         app->updateModel(settings::kWifiIpModel,ipLine);
         app->updateModel(settings::kSshPageModel,"SSH Server");
-        plog(up?"wireless page: wifi ap up":"wireless page: wifi ap not found",0);
+        plog(up?(active?"wireless page: wifi ap active":"wireless page: wifi ap saved"):"wireless page: wifi ap not found",0);
     }
     // SSH Server page (79): SSH enable, port, password display
     void sshInfoModels() {
+        if(sshShownPasswordMs && now_ms()-sshShownPasswordMs<10000)return;
+        sshShownPasswordMs=0;
         char password[128];
         settings::remoteConfPassword(password,sizeof(password));
+        const bool weak=!password[0]||!strcmp(password,"admin")||!strcmp(password,"root")||!strcmp(password,"password");
+        unsigned h=2166136261u;
+        for(const char* s=password;*s;++s)h=(h^(unsigned char)*s)*16777619u;
+        h=(h^(weak?1u:2u))*16777619u;
+        if(h==shownSshHash)return;
+        shownSshHash=h;
         app->updateModel(settings::kSshPageModel,"SSH Server");
         app->updateModel(settings::kSshPortModel,"Port: 8000");
         char passwordLine[80];
-        if(!password[0]||!strcmp(password,"admin")||!strcmp(password,"root"))
+        if(weak)
             snprintf(passwordLine,sizeof(passwordLine),"SSH password: %s (change recommended)",password[0]?password:"(default)");
         else
             snprintf(passwordLine,sizeof(passwordLine),"SSH password: set (%u chars)",(unsigned)strlen(password));
         app->updateModel(settings::kSshPasswordModel,passwordLine);
         app->updateModel(settings::kSshGenButtonModel,"Generate new SSH password");
-        plog((!password[0]||!strcmp(password,"admin"))?"ssh server page: default password, change recommended":"ssh server page: password is set",0);
+        plog(weak?"ssh server page: default password, change recommended":"ssh server page: password is set",0);
     }
     // "Generate new SSH password" button: creates a 16-char password, writes remote.conf, shows it once
     static bool sshGenAction(void* self,const bmw::Parcel&) {
@@ -1354,10 +1373,11 @@ public:
             plog("ssh password generate: write to remote.conf failed",0);
             return true;
         }
-        // show the new password once so the user can note it; NOT logged
         char line[80];
         snprintf(line,sizeof(line),"SSH password: %s (note it down)",password);
         e->app->updateModel(settings::kSshPasswordModel,line);
+        e->sshShownPasswordMs=now_ms();
+        e->shownSshHash=0;
         plog("ssh password generated and written to remote.conf",0);
         webServerSync();
         return true;
@@ -1601,11 +1621,17 @@ public:
         const long long tm=now_ms();
         if(tm-e->lastBoxMs<300){plog("checkbox ignored: pressed just before",(int)b.action);return true;}
         e->lastBoxMs=tm;
-        boxSet(slot->i,!boxTicked(slot->i));
+        const bool enabling=!boxTicked(slot->i);
+        if(enabling&&b.flag==kFlagSshServer&&!settings::sshPasswordSafe()) {
+            plog("ssh enable blocked: set a non-default password first",0);
+            if(e->app)e->app->updateModel(settings::kSshPasswordModel,"Set a password before enabling SSH");
+            return true;
+        }
+        boxSet(slot->i,enabling);
         plog("checkbox, action",(int)b.action);
         plog("  ticked now",boxTicked(slot->i)?1:0);
         e->showModels(false);
-        if(b.flag==kFlagSessionLogs&&e->app)e->loggingModels();   // the Logging page's grey lines follow the tick
+        if(b.flag==kFlagSessionLogs&&e->app)e->loggingModels();
         if(b.flag==kFlagWebServer||b.flag==kFlagSshServer)webServerSync();
         return true;
     }

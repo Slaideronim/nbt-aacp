@@ -315,7 +315,7 @@ static inline void writeGainLive(int i) {
 }
 const unsigned kAboutSlotModel[2]={1041,1043}, kAboutButton=1044, kAboutButtonModel=1046, kSlotAskModel=1051;
 const unsigned kLogModel[4]={1098,1099,1100,1101};   // Logging's grey lines
-const long long kLogLimit=10LL*1024*1024;   // native_service's log_limit: 5 MB each for logs and logs.prev
+const long long kLogLimit=5LL*1024*1024;
 // the session logs and the bytes of one logs folder (missing: nothing)
 static inline void logCount(const char* dir,int* sessions,long long* bytes) {
     DIR* d=opendir(dir);
@@ -425,9 +425,11 @@ static inline void wifiApField(const char* text, const char* key, char* out, siz
     }
 }
 
-// WiFi AP info from WIFI_AP_FILE (RAM) or WIFI_AP_KEPT (flash fallback); returns true if data found
-static inline bool wifiApInfo(char adapter[64], char ssid[64], char password[128]) {
+// WiFi AP info from WIFI_AP_FILE (RAM) or WIFI_AP_KEPT (flash fallback)
+// *active is set true when data came from the RAM file (AP running now), false when from flash (saved config)
+static inline bool wifiApInfo(char adapter[64], char ssid[64], char password[128], bool* active=0) {
     adapter[0]=ssid[0]=password[0]=0;
+    if(active)*active=false;
     char buf[512]; buf[0]=0;
     const char* const paths[]={kWifiApFile,kWifiApKept};
     for(int i=0;i<2;++i) {
@@ -435,7 +437,7 @@ static inline bool wifiApInfo(char adapter[64], char ssid[64], char password[128
         const int fd=open(p,O_RDONLY);
         if(fd<0)continue;
         const int n=read(fd,buf,sizeof(buf)-1); close(fd);
-        if(n>0){buf[n]=0;break;}
+        if(n>0){buf[n]=0;if(active)*active=(i==0);break;}
     }
     if(!buf[0])return false;
     wifiApField(buf,"name",adapter,64);
@@ -508,8 +510,13 @@ static inline bool writeRemoteConfPassword(const char* password) {
     const bool ok=write(wfd,out,ol)==(ssize_t)ol;
     close(wfd);
     if(!ok){unlink(tmp);return false;}
-    rename(tmp,path);
+    if(rename(tmp,path)!=0){unlink(tmp);return false;}
     return true;
+}
+
+static inline bool sshPasswordSafe() {
+    char pw[128]; remoteConfPassword(pw,sizeof(pw));
+    return pw[0] && strcmp(pw,"admin") && strcmp(pw,"root") && strcmp(pw,"password");
 }
 
 }   // namespace settings
