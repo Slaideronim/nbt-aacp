@@ -139,6 +139,7 @@ static const char* mac_text(const unsigned char* m, char* b)
 static struct rtwn_softc g_sc;
 static struct wusb* g_usb;
 static int g_rtw88;   /* the stick in use is rtw88's */
+static char g_wusb_name[32];   /* adapter name from WUSB_IDS, written to WIFI_AP_FILE */
 
 static void chip_log(const char* who, const char* fmt, va_list a)
 {
@@ -324,8 +325,8 @@ static void ap_file(int up)
         char text[300], old[300];
         FILE* k;
         size_t n = 0;
-        snprintf(text, sizeof(text), "ssid %s\npassphrase %s\nchannel %u\nbssid %s\n", g_up.ssid, g_up.passphrase,
-                 g_up.channel, mac_text(g_up.bssid, m));
+        snprintf(text, sizeof(text), "ssid %s\npassphrase %s\nchannel %u\nbssid %s\nname %s\n", g_up.ssid, g_up.passphrase,
+                 g_up.channel, mac_text(g_up.bssid, m), g_wusb_name);
         f = fopen(WIFI_AP_FILE ".tmp", "w");
         if (f) {
             fputs(text, f);
@@ -882,6 +883,7 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
     snprintf(g_up.passphrase, sizeof(g_up.passphrase), "%s", cfg.passphrase);
     memcpy(g_up.ip, "\xc0\xa8\x69\x01", 4);
     memcpy(g_up.netmask, "\xff\xff\xff\x00", 4);
+    snprintf(g_wusb_name, sizeof(g_wusb_name), "%s", id->name ? id->name : "");
     g_up_valid = 1;
     ap_file(1);
     link_up_send();
@@ -1059,6 +1061,7 @@ static int run_onboard(const struct wifi_conf* conf)
     snprintf(g_up.passphrase, sizeof(g_up.passphrase), "%s", conf->passphrase);
     memcpy(g_up.ip, "\xc0\xa8\x69\x01", 4);
     memcpy(g_up.netmask, "\xff\xff\xff\x00", 4);
+    snprintf(g_wusb_name, sizeof(g_wusb_name), "%s", "onboard");
     g_up_valid = 1;
     ap_file(1);
     link_up_send();

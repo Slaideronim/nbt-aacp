@@ -13,7 +13,7 @@
 #define WIFI_LINK_PATH "/fs/ram3/nbt-aa-native/wifi.sock"
 #define WIFI_LINK_HELLO "nbt-wifi-link 1"
 /* while the access point is up (nbt_wifi, 0600, RAM): "ssid ...", "passphrase ...", "channel N", "bssid aa:..",
- * one per line; wired nbt_carplay offers that network to the iPhone ("set up over the cable") */
+ * "name <adapter>", one per line; wired nbt_carplay offers that network to the iPhone ("set up over the cable") */
 #define WIFI_AP_FILE "/fs/ram3/nbt-wifi-ap"
 /* the same, kept on flash (rewritten only when it changes): the car has one USB port, so the wired session that offers
  * the network usually runs without the stick (user 2026-12-14) */

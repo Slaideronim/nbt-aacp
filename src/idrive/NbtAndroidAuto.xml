@@ -132,6 +132,9 @@
       <raAction id="1105"/>
       <raAction id="736"/>
       <raAction id="739"/>
+      <!-- Wireless menu: SSH Server page (page 79) and generate SSH password -->
+      <hmiAction id="4475" target="79"/>
+      <raAction id="4476"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -268,6 +271,15 @@
       <textIdModel id="6072" textId="303" preinst="false"/>
       <textIdModel id="6073" textId="303" preinst="false"/>
       <textIdModel id="6074" textId="303" preinst="false"/>
+      <!-- Wireless menu additions: WiFi info + SSH Server page (free text, plugin) -->
+      <raDataModel id="6075"/>
+      <raDataModel id="6076"/>
+      <raDataModel id="6077"/>
+      <raDataModel id="6078"/>
+      <raDataModel id="6079"/>
+      <raDataModel id="6080"/>
+      <raDataModel id="6081"/>
+      <raDataModel id="6082"/>
       <raBoolModel id="3302"/>
       <raBoolModel id="3305"/>
       <raBoolModel id="789"/>
@@ -373,6 +385,23 @@
           <list id="4430" model="4431" action="4432"><properties><property id="6" value="41,*"/></properties></list>
           <label id="5012" model="6074" text="(no entries)"><properties><property id="1" value="false"/><property id="3" value="false"/></properties></label>
           <button id="4433" action="4434" model="6015" text="Manage Bluetooth devices"/>
+          <!-- Wi-Fi adapter, SSID, password and IP (read-only, plugin sets at focus) -->
+          <label id="5014" model="6076" text="Wi-Fi adapter: (not found)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="5015" model="6077" text="Network name: (not set)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="5016" model="6078" text="Wi-Fi password: (not set)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="5017" model="6079" text="IP address: 192.168.105.1"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <!-- SSH Server sub-page -->
+          <button id="4480" action="4475" model="6075" text="SSH Server"/>
+        </components>
+      </hmiState>
+      <!-- SSH Server: SSH enable toggle, port, password and generate (from Developer Options); accessible via Wireless -->
+      <hmiState id="79" parentId="71" textModel="6075" text="SSH Server">
+        <components>
+          <!-- ssh-server: Dropbear and its sftp-server on the same port, through nbt_remote (docs/REMOTE.md) -->
+          <checkbox id="3303" action="3304" model="3305" text="Enable SSH and SFTP on port 8000"/>
+          <label id="5018" model="6080" text="Port: 8000"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="5019" model="6081" text="SSH password: (not set)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="4481" action="4476" model="6082" text="Generate new SSH password"/>
         </components>
       </hmiState>
       <!-- the selection pages: a list of the options (settings.hpp kChoices), a check mark at the chosen one -->
@@ -505,8 +534,7 @@
           <button id="1088" action="1089" model="1090" text="Logging"/>
           <!-- web-server: iDrive in the browser (nbt_remote), at once and at every boot -->
           <checkbox id="3300" action="3301" model="3302" text="Enable web interface on port 8000"/>
-          <!-- ssh-server: Dropbear and its sftp-server on the same port, through nbt_remote (docs/REMOTE.md) -->
-          <checkbox id="3303" action="3304" model="3305" text="Enable SSH and SFTP on port 8000"/>
+          <!-- ssh-server moved to Connections > Wireless > SSH Server (page 79) -->
           <!-- decoder.debuginteraction: the picture stays hidden, to watch what iDrive does on our pages -->
           <checkbox id="835" action="725" model="789" text="Hide image"/>
           <checkbox id="831" action="721" model="796" text="Decode picture in software *"/>

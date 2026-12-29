@@ -263,9 +263,11 @@ const unsigned kSettingsState=40, kSystemState=42, kResetState=44;
 const unsigned kPageBit=1024;
 const struct { unsigned state; const char* name; } kPages[]={{65,"connections focus"},{66,"display focus"},{67,"sound focus"},
     {68,"interaction focus"},{58,"navigation focus"},{77,"developer options focus"},{74,"overlay focus"},{70,"usb devices focus"},
-    {73,"manage usb devices focus"},{71,"wireless devices focus"},{50,"forward buttons focus"},{78,"overlay info focus"}};
+    {73,"manage usb devices focus"},{71,"wireless devices focus"},{50,"forward buttons focus"},{78,"overlay info focus"},
+    {79,"ssh server focus"}};
 const int kPageCount=sizeof(kPages)/sizeof(kPages[0]);
 const unsigned kUsbPageBit=kPageBit<<7, kForgetPageBit=kPageBit<<8, kBtPageBit=kPageBit<<9, kForwardPageBit=kPageBit<<10, kOverlayPageBit=kPageBit<<6;
+const unsigned kSshPageBit=kPageBit<<12;
 // The ticks of the lists: iDrive's own checkbox pictures (PreinstImageID), and the check mark of a selection page's
 // chosen option with its empty picture. rulesLink() reads them from the car's widget file by the widgets' names
 // (rulespatch::tickPictures: checkablebutton2d, selectionlist2d); no number of ours (owner 2026-12-23). 0: none.
@@ -1195,7 +1197,8 @@ public:
         if(menuMask&512)drModels(force);
         if(menuMask&kUsbPageBit)usbRows(false,force);
         if(menuMask&kForgetPageBit)usbRows(true,force);
-        if(menuMask&kBtPageBit)btRows(force);
+        if(menuMask&kBtPageBit){btRows(force);wifiInfoModels(force);}
+        if(menuMask&kSshPageBit)sshInfoModels();
     }
     // a row with a value: its list of one row, the name and what is chosen, as two plain columns
     void rowTable(const char* name,const char* value,unsigned model) {
@@ -1299,6 +1302,65 @@ public:
         emptyLine(kBtList,kBtEmpty,n==0);
         shownBt=h;
         plog("wireless devices: rows",n);
+    }
+    // Wireless page (71): Wi-Fi adapter, SSID, password and IP address labels
+    void wifiInfoModels(bool force) {
+        char adapter[64], ssid[64], password[128];
+        const bool up=settings::wifiApInfo(adapter,ssid,password);
+        char adapterLine[80], ssidLine[80], passwordLine[160], ipLine[48];
+        if(!up) {
+            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: (not found)");
+            snprintf(ssidLine,sizeof(ssidLine),"Network name: (not connected)");
+            snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: (not connected)");
+            snprintf(ipLine,sizeof(ipLine),"IP address: (not connected)");
+        } else {
+            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s",adapter[0]?adapter:"connected");
+            snprintf(ssidLine,sizeof(ssidLine),"Network name: %s",ssid);
+            snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: %s",password);
+            snprintf(ipLine,sizeof(ipLine),"IP address: 192.168.105.1");
+        }
+        (void)force;
+        app->updateModel(settings::kWifiAdapterModel,adapterLine);
+        app->updateModel(settings::kWifiSsidModel,ssidLine);
+        app->updateModel(settings::kWifiPasswordModel,passwordLine);
+        app->updateModel(settings::kWifiIpModel,ipLine);
+        app->updateModel(settings::kSshPageModel,"SSH Server");
+        plog(up?"wireless page: wifi ap up":"wireless page: wifi ap not found",0);
+    }
+    // SSH Server page (79): SSH enable, port, password display
+    void sshInfoModels() {
+        char password[128];
+        settings::remoteConfPassword(password,sizeof(password));
+        app->updateModel(settings::kSshPageModel,"SSH Server");
+        app->updateModel(settings::kSshPortModel,"Port: 8000");
+        char passwordLine[80];
+        if(!password[0]||!strcmp(password,"admin")||!strcmp(password,"root"))
+            snprintf(passwordLine,sizeof(passwordLine),"SSH password: %s (change recommended)",password[0]?password:"(default)");
+        else
+            snprintf(passwordLine,sizeof(passwordLine),"SSH password: set (%u chars)",(unsigned)strlen(password));
+        app->updateModel(settings::kSshPasswordModel,passwordLine);
+        app->updateModel(settings::kSshGenButtonModel,"Generate new SSH password");
+        plog((!password[0]||!strcmp(password,"admin"))?"ssh server page: default password, change recommended":"ssh server page: password is set",0);
+    }
+    // "Generate new SSH password" button: creates a 16-char password, writes remote.conf, shows it once
+    static bool sshGenAction(void* self,const bmw::Parcel&) {
+        Entry* e=static_cast<Entry*>(self);
+        char password[20];
+        if(!settings::generatePassword(password,sizeof(password))) {
+            plog("ssh password generate: /dev/urandom failed",0);
+            return true;
+        }
+        if(!settings::writeRemoteConfPassword(password)) {
+            plog("ssh password generate: write to remote.conf failed",0);
+            return true;
+        }
+        // show the new password once so the user can note it; NOT logged
+        char line[80];
+        snprintf(line,sizeof(line),"SSH password: %s (note it down)",password);
+        e->app->updateModel(settings::kSshPasswordModel,line);
+        plog("ssh password generated and written to remote.conf",0);
+        webServerSync();
+        return true;
     }
     // a small text file whole, "" without one
     static void smallText(const char* path,char* out,size_t size) {
@@ -4764,6 +4826,8 @@ static bmw::IPluginApp* createImpl(bmw::IDispatcher& d,const char* name,const bm
     app->addHandler(kDrState,kFocus,onDr);
     app->addHandler(kDrYes,onDrYes);
     app->addHandler(kDrNo,onDrNo);
+    bmw::ActionDelegate onSshGen={&entry,&Entry::sshGenAction};
+    app->addHandler(settings::kSshGenAction,onSshGen);
     for(unsigned i=0;i<kHoldCount;++i){
         bmw::ActionDelegate onHold={&entry.slots[i],&Entry::holdFocus};
         bmw::ActionDelegate onHoldVisible={&entry.slots[i],&Entry::holdVisibility};

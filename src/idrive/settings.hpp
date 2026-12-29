@@ -315,7 +315,7 @@ static inline void writeGainLive(int i) {
 }
 const unsigned kAboutSlotModel[2]={1041,1043}, kAboutButton=1044, kAboutButtonModel=1046, kSlotAskModel=1051;
 const unsigned kLogModel[4]={1098,1099,1100,1101};   // Logging's grey lines
-const long long kLogLimit=20LL*1024*1024;   // native_service's log_limit: 10 MB each for logs and logs.prev
+const long long kLogLimit=10LL*1024*1024;   // native_service's log_limit: 5 MB each for logs and logs.prev
 // the session logs and the bytes of one logs folder (missing: nothing)
 static inline void logCount(const char* dir,int* sessions,long long* bytes) {
     DIR* d=opendir(dir);
@@ -395,6 +395,121 @@ static inline bool loggingLines(char line[4][96]) {
         snprintf(line[3],96,"Storage: %.0f MB free of %.0f MB",fs.f_bavail*unit/1048576.0,fs.f_blocks*unit/1048576.0);
     } else snprintf(line[3],96,"Storage: size not known");
     return on||active;
+}
+
+// --- Wireless menu: WiFi info and SSH Server ---
+// WIFI_AP_FILE fields: "ssid ...\npassphrase ...\nchannel N\nbssid aa:..\nname <adapter>\n"
+static const char* const kWifiApFile="/fs/ram3/nbt-wifi-ap";
+static const char* const kWifiApKept="/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi.ap";
+// New iDrive model IDs for the Wireless page additions (raDataModel, free text set by the plugin)
+static const unsigned kWifiAdapterModel=6076, kWifiSsidModel=6077, kWifiPasswordModel=6078;
+static const unsigned kWifiIpModel=6079, kSshPageModel=6075;
+static const unsigned kSshPortModel=6080, kSshPasswordModel=6081, kSshGenButtonModel=6082;
+static const unsigned kSshGenAction=4476;
+
+// Parse "key value\n" format: returns the value for key into out, "" if missing
+static inline void wifiApField(const char* text, const char* key, char* out, size_t size) {
+    out[0]=0;
+    const size_t kl=strlen(key);
+    const char* p=text;
+    while(*p) {
+        if(!strncmp(p,key,kl)&&p[kl]==' ') {
+            const char* v=p+kl+1;
+            const char* end=strchr(v,'\n');
+            const size_t n=end?(size_t)(end-v):strlen(v);
+            if(n<size){strncpy(out,v,n);out[n]=0;}
+            return;
+        }
+        const char* nl=strchr(p,'\n');
+        p=nl?nl+1:p+strlen(p);
+    }
+}
+
+// WiFi AP info from WIFI_AP_FILE (RAM) or WIFI_AP_KEPT (flash fallback); returns true if data found
+static inline bool wifiApInfo(char adapter[64], char ssid[64], char password[128]) {
+    adapter[0]=ssid[0]=password[0]=0;
+    char buf[512]; buf[0]=0;
+    const char* const paths[]={kWifiApFile,kWifiApKept};
+    for(int i=0;i<2;++i) {
+        char p[200]; snprintf(p,sizeof(p),"%s%s",g_top,paths[i]);
+        const int fd=open(p,O_RDONLY);
+        if(fd<0)continue;
+        const int n=read(fd,buf,sizeof(buf)-1); close(fd);
+        if(n>0){buf[n]=0;break;}
+    }
+    if(!buf[0])return false;
+    wifiApField(buf,"name",adapter,64);
+    wifiApField(buf,"ssid",ssid,64);
+    wifiApField(buf,"passphrase",password,128);
+    return ssid[0]!=0;
+}
+
+// Read password= from remote.conf (RT_DIR); "" if missing or unset
+static inline void remoteConfPassword(char* out, size_t size) {
+    out[0]=0;
+    char path[200]; snprintf(path,sizeof(path),"%s%s%s",g_top,kPkgDir,"remote.conf");
+    const int fd=open(path,O_RDONLY);
+    if(fd<0)return;
+    char buf[1024]; const int n=read(fd,buf,sizeof(buf)-1); close(fd);
+    if(n<=0)return;
+    buf[n]=0;
+    const char* p=buf;
+    // scan line by line
+    while(p&&*p) {
+        if(!strncmp(p,"password=",9)) {
+            p+=9;
+            const char* end=strchr(p,'\n');
+            const size_t l=end?(size_t)(end-p):strlen(p);
+            if(l<size){strncpy(out,p,l);out[l]=0;}
+            return;
+        }
+        const char* nl=strchr(p,'\n');
+        p=nl?nl+1:0;
+    }
+}
+
+// Generate a 16-char alphanumeric password from /dev/urandom; returns false on error
+static inline bool generatePassword(char* out, size_t size) {
+    if(size<17)return false;
+    static const char kChars[]="abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const int kN=(int)(sizeof(kChars)-1);
+    const int fd=open("/dev/urandom",O_RDONLY);  /* system device: no g_top prefix */
+    if(fd<0)return false;
+    unsigned char bytes[16];
+    const bool ok=read(fd,bytes,16)==16;
+    close(fd);
+    if(!ok)return false;
+    for(int i=0;i<16;++i)out[i]=kChars[bytes[i]%(unsigned)kN];
+    out[16]=0;
+    return true;
+}
+
+// Write password= in remote.conf atomically; creates the file if missing; returns false on error
+static inline bool writeRemoteConfPassword(const char* password) {
+    char path[200],tmp[208];
+    snprintf(path,sizeof(path),"%s%s%s",g_top,kPkgDir,"remote.conf");
+    snprintf(tmp,sizeof(tmp),"%s.tmp",path);
+    char buf[1024]; buf[0]=0; int n=0;
+    const int rfd=open(path,O_RDONLY);
+    if(rfd>=0){n=read(rfd,buf,(int)sizeof(buf)-1);close(rfd);if(n>0)buf[n]=0;else n=0;}
+    char out[1200]; size_t ol=0;
+    const char* p=buf;
+    while(p&&*p) {
+        const char* nl=strchr(p,'\n');
+        const size_t ll=nl?(size_t)(nl-p+1):strlen(p);
+        if(strncmp(p,"password=",9)!=0&&ol+ll<sizeof(out)-32)
+            {strncpy(out+ol,p,ll);ol+=ll;}
+        p=nl?nl+1:0;
+    }
+    const int pl=snprintf(out+ol,sizeof(out)-ol,"password=%s\n",password);
+    if(pl>0)ol+=(size_t)pl;
+    const int wfd=open(tmp,O_WRONLY|O_CREAT|O_TRUNC,0600);
+    if(wfd<0)return false;
+    const bool ok=write(wfd,out,ol)==(ssize_t)ol;
+    close(wfd);
+    if(!ok){unlink(tmp);return false;}
+    rename(tmp,path);
+    return true;
 }
 
 }   // namespace settings
