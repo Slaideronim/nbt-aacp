@@ -78,16 +78,16 @@ int main(void)
     check(kb("wifi.log") == i, "nothing is cut while half of the RAM disk is free");
     g_free = 49;
     report("running", 1);
-    check(i > 14000 && kb("wifi.log") == 1536 + 16, "its log keeps its first 16 KB and its newest 1.5 MB");
+    check(i > 14000 && kb("wifi.log") == 1024 + 16, "its log keeps its first 16 KB and its newest 1 MB");
     close(open("go", O_CREAT | O_WRONLY, 0600));
     waitpid(c.pid, 0, 0);
     check(has("wifi.log", "^=== wifi.log ") && has("wifi.log", "^first$") && has("wifi.log", "KB cut out here$") &&
-          has("wifi.log", "^2000000$") && has("wifi.log", "^last$") && kb("wifi.log") == 1536 + 16, "the program goes on at the new end");
+          has("wifi.log", "^2000000$") && has("wifi.log", "^last$") && kb("wifi.log") == 1024 + 16, "the program goes on at the new end");
     check(kb("carplay-1.log") == 1900 && kb("knob.log") == 900, "the other logs are whole");
 
     add("../nbt-cluster.log", 26000);
     report("running", 1);
-    check(kb("../nbt-cluster.log") == 512 + 16 && kb("../nbt-aa-plugin.log") == 300, "the same outside our folder, a full RAM disk");
+    check(kb("../nbt-cluster.log") == 256 + 16 && kb("../nbt-aa-plugin.log") == 300, "the same outside our folder, a full RAM disk");
     check(kb("nbt_carplay") == 9000 && kb("../hmi.log") == 9000, "programs and iDrive's files stay as they are");
 
     /* a phone that connects over and over: 200 sessions of 6 s and 575 KB, 112 MB */
@@ -103,18 +103,18 @@ int main(void)
         }
         most = left > most ? left : most;
     }
-    check(most > 2 * 1024 && most < 6 * 1024 && has("carplay-0.log", "^100000$") && has("knob.log", "KB cut out here$"), "200 sessions stay under the limit");
+    check(most > 2 * 1024 && most < 4 * 1024 && has("carplay-0.log", "^100000$") && has("knob.log", "KB cut out here$"), "200 sessions stay under the limit");
 
     g_log_dir = "../kept";
     c = spawn(quiet, 0, "carplay-1.log");
     waitpid(c.pid, 0, 0);
     check(has("../kept/carplay-1.log", ", persistent:"), "persistent logging: a session's log goes there");
-    add("../kept/carplay-1.log", 10000);
+    add("../kept/carplay-1.log", 4800);
     report("running", 1);
     i = kb("../kept/carplay-1.log");
     add("../kept/carplay-1.log", 1000);
     report("running", 1);
-    check(i == 10000 && kb("../kept/carplay-1.log") == 2560 + 16, "10 MB there");
+    check(i == 4800 && kb("../kept/carplay-1.log") == 1280 + 16, "5 MB there");
     c = spawn(quiet, 0, "btlink.log");
     waitpid(c.pid, 0, 0);
     check(has("../kept/btlink.log", ", persistent:"), "the phones' Bluetooth log too");
