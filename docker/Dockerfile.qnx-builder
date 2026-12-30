@@ -1,7 +1,8 @@
 FROM andreluizpd/qnx-qcc-docker:6.5.0 AS qnx-sdk
 
-FROM centos:6
+FROM --platform=linux/386 debian:bookworm-slim
 COPY --from=qnx-sdk /opt/qnx650 /opt/qnx650
+COPY --from=qnx-sdk /etc/qnx /etc/qnx
 
 ENV NBT_QNX650=/opt/qnx650
 ENV QNX_HOST=/opt/qnx650/host/linux/x86
@@ -9,9 +10,9 @@ ENV QNX_TARGET=/opt/qnx650/target/qnx6
 ENV QNX_CONFIGURATION=/etc/qnx
 ENV PATH=/opt/qnx650/host/linux/x86/usr/bin:$PATH
 
-RUN mkdir -p /etc/qnx/license && \
-    yum install -y git python3 make wget tar gzip && \
-    yum clean all
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git python3 make wget ca-certificates yasm && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
 ENTRYPOINT ["/bin/bash"]
