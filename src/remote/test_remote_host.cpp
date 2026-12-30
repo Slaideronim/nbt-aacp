@@ -37,6 +37,9 @@ static void testWeb() {
     check("too long", web::parseRequest(string(web::kMaxHeader + 1, 'a'), &r) < 0 && web::parseRequest("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n", &r) < 0);
     check("login", web::authorized("Basic YWRtaW46YWRtaW4=", "admin:admin") && !web::authorized("Basic YWRtaW46YWRtaW4=", "admin:admin2") &&
           !web::authorized("Basic YWRtaW46YWRtaW4=", "admin:admi") && !web::authorized("", "admin:admin") && !web::authorized("Basic !", "admin:admin"));
+    check("empty-login matches colon", web::authorized("Basic Og==", ":"));
+    check("empty-user half", web::authorized("Basic OmFiYw==", ":abc"));
+    check("empty-pass half", web::authorized("Basic YWJjOg==", "abc:"));
     web::parseRequest("GET / HTTP/1.1\r\nHost: 169.254.199.99:8080\r\nOrigin: http://169.254.199.99:8080\r\n\r\n", &r);
     check("our own page", web::sameOrigin(r));
     web::parseRequest("GET / HTTP/1.1\r\nHost: 169.254.199.99:8080\r\nOrigin: http://other.example\r\n\r\n", &r);

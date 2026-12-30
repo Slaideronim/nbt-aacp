@@ -44,6 +44,18 @@ static inline char slotSelected() {
     for(int i=0;i<n;++i){if(b[i]=='b'||b[i]=='B')return 'b';if(b[i]=='a'||b[i]=='A')return 'a';}
     return 'a';
 }
+static inline char slotRunning() {
+    char p[200];snprintf(p,sizeof(p),"%s/fs/ram3/nbt-aa-slot-info",g_top);
+    char b[256]={0};
+    const int fd=open(p,O_RDONLY);
+    if(fd<0)return slotSelected();
+    const int n=read(fd,b,sizeof(b)-1);close(fd);
+    if(n<=0)return slotSelected();
+    b[n]=0;
+    const char* r=strstr(b,"running=");
+    if(r&&(r[8]=='a'||r[8]=='b'))return r[8];
+    return slotSelected();
+}
 // "Reboot and use slot A / B": the slot file (replaced in one step) and that slot's mark cleared (another try)
 static inline void slotChoose(char slot) {
     char p[160],t[168];
@@ -449,7 +461,7 @@ static inline bool wifiApInfo(char adapter[64], char ssid[64], char password[128
 static inline void remoteConfPassword(char* out, size_t size) {
     out[0]=0;
     char path[200];
-    const char s=slotSelected();
+    const char s=slotRunning();
     snprintf(path,sizeof(path),"%s%sslot-%c/remote.conf",g_top,kPkgDir,s);
     int fd=open(path,O_RDONLY);
     if(fd<0)return;

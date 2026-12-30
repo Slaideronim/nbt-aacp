@@ -42,7 +42,9 @@ services:
           name=$$(basename $$t | sed 's/\\.[^.]*$$//')
           d=$$(dirname $$t)
           if [[ $$t == *.cpp ]]; then
-            if g++ -std=c++11 -Wall -Wextra -I src/idrive -I $$d $$t -o /output/tests/$$name 2>/output/tests/$${name}_build.err && \
+            extra=''
+            [[ $$d == *remote* ]] && extra='-I src/android_auto/knob/ref -lz'
+            if g++ -std=c++11 -Wall -Wextra -I src/idrive -I $$d $$t $$extra -o /output/tests/$$name 2>/output/tests/$${name}_build.err && \
                /output/tests/$$name > /output/tests/$${name}.log 2>&1; then
               echo PASS: $$name
             else

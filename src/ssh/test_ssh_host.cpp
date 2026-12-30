@@ -114,6 +114,36 @@ int main() {
     /* --- kLogLimit constant (should be 5 MiB) --- */
     REQUIRE(settings::kLogLimit == 5LL*1024*1024, "kLogLimit is 5 MiB");
 
+    /* --- slotRunning: reads running slot from slot-info --- */
+    {
+        char infopath[400];
+        snprintf(infopath, sizeof(infopath), "%s/fs/ram3/nbt-aa-slot-info", g_tmpdir);
+        FILE* si = fopen(infopath, "w");
+        if (si) { fputs("running=b\n", si); fclose(si); }
+        char rs = settings::slotRunning();
+        REQUIRE(rs == 'b', "slotRunning reads running=b from slot-info");
+        unlink(infopath);
+        rs = settings::slotRunning();
+        REQUIRE(rs == 'a', "slotRunning falls back to slotSelected when no slot-info");
+    }
+
+    /* --- remoteConfPassword reads from running slot --- */
+    {
+        char dir_b[400], confpath_b[400], infopath[400];
+        snprintf(dir_b, sizeof(dir_b), "%s%sslot-b", g_tmpdir, settings::kPkgDir);
+        mkdir(dir_b, 0755);
+        snprintf(confpath_b, sizeof(confpath_b), "%s/remote.conf", dir_b);
+        FILE* cf = fopen(confpath_b, "w");
+        if (cf) { fputs("user=ownerB\npassword=secretB\nport=8000\n", cf); fclose(cf); }
+        snprintf(infopath, sizeof(infopath), "%s/fs/ram3/nbt-aa-slot-info", g_tmpdir);
+        FILE* si = fopen(infopath, "w");
+        if (si) { fputs("running=b\n", si); fclose(si); }
+        settings::remoteConfPassword(rb, sizeof(rb));
+        REQUIRE(strcmp(rb, "secretB") == 0, "remoteConfPassword reads from running slot b");
+        unlink(infopath);
+        unlink(confpath_b);
+    }
+
     cleanup();
 
     if (failed == 0) { printf("ALL PASSED (%d checks)\n", passed); return 0; }

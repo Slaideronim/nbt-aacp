@@ -1462,6 +1462,7 @@ bool hasSessionCookie(const Str& cookie) {
 }
 bool allowed(const Conn* c, const web::Request& r) {
     (void)c;
+    if (g_conf.user.empty() || g_conf.password.empty()) return false;
     if (web::authorized(r.header("authorization"), g_conf.user + ":" + g_conf.password)) return true;
     if (hasSessionCookie(r.header("cookie"))) return true;
     if (!r.query.empty() && web::fields(r.query)["tok"] == sessionToken()) return true;
@@ -2390,7 +2391,8 @@ int main(int argc, char** argv) {
         else return usage();
     }
     {
-        const char s = settings::slotSelected();
+        char s = update::runningSlot(Str(settings::g_top) + SLOT_INFO);
+        if (!s) s = settings::slotSelected();
         if (s) {
             g_confPath = settings::g_top + Str(RT_DIR "/slot-") + s + "/remote.conf";
         }
