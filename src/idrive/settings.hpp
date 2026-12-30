@@ -404,8 +404,7 @@ static const char* const kWifiApKept="/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi
 // New iDrive model IDs for the Wireless page additions (raDataModel, free text set by the plugin)
 static const unsigned kWifiAdapterModel=6076, kWifiSsidModel=6077, kWifiPasswordModel=6078;
 static const unsigned kWifiIpModel=6079, kSshPageModel=6075;
-static const unsigned kSshPortModel=6080, kSshPasswordModel=6081, kSshGenButtonModel=6082;
-static const unsigned kSshGenAction=4483;
+static const unsigned kSshPortModel=6080, kSshPasswordModel=6081;
 
 // Parse "key value\n" format: returns the value for key into out, "" if missing
 static inline void wifiApField(const char* text, const char* key, char* out, size_t size) {
@@ -470,49 +469,8 @@ static inline void remoteConfPassword(char* out, size_t size) {
     }
 }
 
-// Generate a 16-char alphanumeric password from /dev/urandom; returns false on error
-static inline bool generatePassword(char* out, size_t size) {
-    if(size<17)return false;
-    static const char kChars[]="abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    const int kN=(int)(sizeof(kChars)-1);
-    const int fd=open("/dev/urandom",O_RDONLY);  /* system device: no g_top prefix */
-    if(fd<0)return false;
-    unsigned char bytes[16];
-    const bool ok=read(fd,bytes,16)==16;
-    close(fd);
-    if(!ok)return false;
-    for(int i=0;i<16;++i)out[i]=kChars[bytes[i]%(unsigned)kN];
-    out[16]=0;
-    return true;
-}
-
-// Write password= in remote.conf atomically; creates the file if missing; returns false on error
-static inline bool writeRemoteConfPassword(const char* password) {
-    char path[200],tmp[208];
-    snprintf(path,sizeof(path),"%s%s%s",g_top,kPkgDir,"remote.conf");
-    snprintf(tmp,sizeof(tmp),"%s.tmp",path);
-    char buf[1024]; buf[0]=0; int n=0;
-    const int rfd=open(path,O_RDONLY);
-    if(rfd>=0){n=read(rfd,buf,(int)sizeof(buf)-1);close(rfd);if(n>0)buf[n]=0;else n=0;}
-    char out[1200]; size_t ol=0;
-    const char* p=buf;
-    while(p&&*p) {
-        const char* nl=strchr(p,'\n');
-        const size_t ll=nl?(size_t)(nl-p+1):strlen(p);
-        if(strncmp(p,"password=",9)!=0&&ol+ll<sizeof(out)-32)
-            {strncpy(out+ol,p,ll);ol+=ll;}
-        p=nl?nl+1:0;
-    }
-    const int pl=snprintf(out+ol,sizeof(out)-ol,"password=%s\n",password);
-    if(pl>0)ol+=(size_t)pl;
-    const int wfd=open(tmp,O_WRONLY|O_CREAT|O_TRUNC,0600);
-    if(wfd<0)return false;
-    const bool ok=write(wfd,out,ol)==(ssize_t)ol;
-    close(wfd);
-    if(!ok){unlink(tmp);return false;}
-    if(rename(tmp,path)!=0){unlink(tmp);return false;}
-    return true;
-}
+// sshPasswordSafe below uses remoteConfPassword; generatePassword and writeRemoteConfPassword removed:
+// the owner sets their password through remote.conf or the Web Password page
 
 static inline bool sshPasswordSafe() {
     char pw[128]; remoteConfPassword(pw,sizeof(pw));

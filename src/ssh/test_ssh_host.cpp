@@ -1,4 +1,4 @@
-/* test_ssh_host.cpp - host test for SSH password generation and remote.conf update (settings.hpp)
+/* test_ssh_host.cpp - host test for SSH credential display and remote.conf reading (settings.hpp)
  * Build: g++ -std=c++11 -Wall -Wextra -I src/idrive src/ssh/test_ssh_host.cpp -o /tmp/test_ssh_host
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Valentin Radu / fork: BMW F15 feature/nbt-f15-stability
@@ -25,6 +25,12 @@ static void mkdir_p(const char* path) {
     mkdir(tmp, 0755);
 }
 
+static void writeConf(const char* content) {
+    char confpath[400]; snprintf(confpath, sizeof(confpath), "%s%s%s", g_tmpdir, settings::kPkgDir, "remote.conf");
+    FILE* f = fopen(confpath, "w");
+    if (f) { fputs(content, f); fclose(f); }
+}
+
 static void setup() {
     snprintf(g_tmpdir, sizeof(g_tmpdir), "/tmp/test_ssh_host_XXXXXX");
     if (!mkdtemp(g_tmpdir)) { perror("mkdtemp"); exit(1); }
@@ -41,45 +47,30 @@ static void cleanup() {
 int main() {
     setup();
 
-    /* --- generatePassword --- */
-    char pw[20];
-    bool ok = settings::generatePassword(pw, sizeof(pw));
-    REQUIRE(ok, "generatePassword returns true");
-    REQUIRE(strlen(pw) == 16, "generatePassword produces 16 chars");
-
-    bool alnum = true;
-    for (int i = 0; i < 16; ++i)
-        if (!((pw[i]>='a'&&pw[i]<='z')||(pw[i]>='A'&&pw[i]<='Z')||(pw[i]>='2'&&pw[i]<='9')))
-            alnum = false;
-    REQUIRE(alnum, "generatePassword output is alphanumeric (no ambiguous chars)");
-    REQUIRE(strcmp(pw, "admin") != 0, "generatePassword does not return 'admin'");
-    REQUIRE(strcmp(pw, "root") != 0, "generatePassword does not return 'root'");
-
-    char pw2[20]; settings::generatePassword(pw2, sizeof(pw2));
-    REQUIRE(strcmp(pw, pw2) != 0, "generatePassword produces unique passwords");
-
-    /* --- writeRemoteConfPassword (new file) --- */
-    REQUIRE(settings::writeRemoteConfPassword("testpassword1"), "writeRemoteConfPassword creates remote.conf");
+    /* --- remoteConfPassword (no file = empty) --- */
     char rb[128]; settings::remoteConfPassword(rb, sizeof(rb));
-    REQUIRE(strcmp(rb, "testpassword1") == 0, "remoteConfPassword reads back written value");
+    REQUIRE(rb[0] == '\0', "remoteConfPassword empty when no remote.conf");
 
-    /* --- writeRemoteConfPassword (update existing with other fields) --- */
-    char confpath[400]; snprintf(confpath, sizeof(confpath), "%s%s%s", g_tmpdir, settings::kPkgDir, "remote.conf");
-    FILE* f = fopen(confpath, "w");
-    if (f) { fputs("bind=0.0.0.0\nport=8000\nuser=admin\npassword=old\n", f); fclose(f); }
+    /* --- remoteConfPassword reads existing file --- */
+    writeConf("bind=0.0.0.0\nport=8000\nuser=admin\npassword=ownerSecret42\n");
+    settings::remoteConfPassword(rb, sizeof(rb));
+    REQUIRE(strcmp(rb, "ownerSecret42") == 0, "remoteConfPassword reads password from remote.conf");
 
-    REQUIRE(settings::writeRemoteConfPassword("newpassword2"), "writeRemoteConfPassword updates existing conf");
-    char rb2[128]; settings::remoteConfPassword(rb2, sizeof(rb2));
-    REQUIRE(strcmp(rb2, "newpassword2") == 0, "remoteConfPassword reads back updated value");
+    /* --- sshPasswordSafe --- */
+    writeConf("password=admin\n");
+    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'admin'");
+    writeConf("password=root\n");
+    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'root'");
+    writeConf("password=password\n");
+    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'password'");
+    writeConf("password=myS3cureP4ss!\n");
+    REQUIRE(settings::sshPasswordSafe(), "sshPasswordSafe accepts strong password");
 
-    FILE* fc = fopen(confpath, "r");
-    char content[512]; content[0] = 0;
-    if (fc) { fread(content, 1, sizeof(content)-1, fc); fclose(fc); }
-    REQUIRE(strstr(content, "bind=0.0.0.0") != NULL, "writeRemoteConfPassword preserves bind=");
-    REQUIRE(strstr(content, "port=8000") != NULL, "writeRemoteConfPassword preserves port=");
-    REQUIRE(strstr(content, "user=admin") != NULL, "writeRemoteConfPassword preserves user=");
-    REQUIRE(strstr(content, "password=old") == NULL, "writeRemoteConfPassword removes old password= line");
-    REQUIRE(strstr(content, "password=newpassword2") != NULL, "writeRemoteConfPassword writes new password= line");
+    /* --- remoteConfPassword with no password= line --- */
+    writeConf("bind=0.0.0.0\nport=8000\nuser=admin\n");
+    settings::remoteConfPassword(rb, sizeof(rb));
+    REQUIRE(rb[0] == '\0', "remoteConfPassword empty when no password= line");
+    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects empty password");
 
     /* --- wifiApField --- */
     const char* aptext = "ssid TestNet\npassphrase secret123\nchannel 6\nbssid aa:bb:cc:dd:ee:ff\nname RTL8812BU\n";
@@ -93,23 +84,6 @@ int main() {
     settings::wifiApField(aptext, "missing", field, sizeof(field));
     REQUIRE(field[0] == '\0', "wifiApField returns empty for missing key");
 
-    /* --- sshPasswordSafe (bug 1 regression) --- */
-    REQUIRE(settings::writeRemoteConfPassword("admin"), "writeRemoteConfPassword(admin)");
-    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'admin'");
-    REQUIRE(settings::writeRemoteConfPassword("root"), "writeRemoteConfPassword(root)");
-    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'root'");
-    REQUIRE(settings::writeRemoteConfPassword("password"), "writeRemoteConfPassword(password)");
-    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'password'");
-    REQUIRE(settings::writeRemoteConfPassword("myS3cureP4ss!"), "writeRemoteConfPassword(secure)");
-    REQUIRE(settings::sshPasswordSafe(), "sshPasswordSafe accepts strong password");
-
-    /* --- writeRemoteConfPassword rename failure (bug 2 regression) --- */
-    char baddir[400]; snprintf(baddir, sizeof(baddir), "%s/no_such_dir", g_tmpdir);
-    char saved_top[256]; strncpy(saved_top, settings::g_top, sizeof(saved_top));
-    settings::g_top = baddir;
-    REQUIRE(!settings::writeRemoteConfPassword("test"), "writeRemoteConfPassword fails on bad path");
-    settings::g_top = saved_top;
-
     /* --- wifiApInfo (no file = not found) --- */
     char adapter[64], ssid[64], password[128];
     bool active = true;
@@ -117,7 +91,7 @@ int main() {
     REQUIRE(!found, "wifiApInfo returns false when no wifi-ap file");
     REQUIRE(!active, "wifiApInfo sets active=false when no file");
 
-    /* write mock WIFI_AP_FILE (RAM) and check active flag (bug 4 regression) */
+    /* write mock WIFI_AP_FILE (RAM) and check active flag */
     char wifipath[400]; snprintf(wifipath, sizeof(wifipath), "%s%s", g_tmpdir, settings::kWifiApFile);
     char wifidir[400]; snprintf(wifidir, sizeof(wifidir), "%s/fs/ram3", g_tmpdir);
     mkdir_p(wifidir);
@@ -130,9 +104,8 @@ int main() {
     REQUIRE(strcmp(password, "wifipass99") == 0, "wifiApInfo parses passphrase");
     REQUIRE(strcmp(adapter, "RTL8812BU") == 0, "wifiApInfo parses adapter name");
 
-    /* remove RAM file, write saved config to flash (bug 4 regression) */
+    /* remove RAM file, write saved config to flash */
     unlink(wifipath);
-    char keptdir[400]; snprintf(keptdir, sizeof(keptdir), "%s%s", g_tmpdir, settings::kPkgDir);
     char keptpath[400]; snprintf(keptpath, sizeof(keptpath), "%s%s", g_tmpdir, settings::kWifiApKept);
     FILE* kf = fopen(keptpath, "w");
     if (kf) { fputs("ssid SAVED-NET\npassphrase savedpw\nname RTL8812BU\n", kf); fclose(kf); }

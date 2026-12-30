@@ -132,9 +132,8 @@
       <raAction id="1105"/>
       <raAction id="736"/>
       <raAction id="739"/>
-      <!-- Wireless menu: SSH Server page (page 79) and generate SSH password -->
+      <!-- Wireless menu: SSH Server page (page 79) -->
       <hmiAction id="4482" target="79"/>
-      <raAction id="4483"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -279,7 +278,6 @@
       <raDataModel id="6079"/>
       <raDataModel id="6080"/>
       <raDataModel id="6081"/>
-      <raDataModel id="6082"/>
       <raBoolModel id="3302"/>
       <raBoolModel id="3305"/>
       <raBoolModel id="789"/>
@@ -394,14 +392,13 @@
           <button id="4480" action="4482" model="6075" text="SSH Server"/>
         </components>
       </hmiState>
-      <!-- SSH Server: SSH enable toggle, port, password and generate (from Developer Options); accessible via Wireless -->
+      <!-- SSH Server: SSH enable toggle, port and credentials display (from Developer Options); accessible via Wireless -->
       <hmiState id="79" parentId="71" textModel="6075" text="SSH Server">
         <components>
           <!-- ssh-server: Dropbear and its sftp-server on the same port, through nbt_remote (docs/REMOTE.md) -->
           <checkbox id="3303" action="3304" model="3305" text="Enable SSH and SFTP on port 8000"/>
           <label id="5018" model="6080" text="Port: 8000"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="5019" model="6081" text="SSH password: (not set)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <button id="4481" action="4483" model="6082" text="Generate new SSH password"/>
         </components>
       </hmiState>
       <!-- the selection pages: a list of the options (settings.hpp kChoices), a check mark at the chosen one -->

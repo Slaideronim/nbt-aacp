@@ -1358,29 +1358,7 @@ public:
         else
             snprintf(passwordLine,sizeof(passwordLine),"SSH password: set (%u chars)",(unsigned)strlen(password));
         app->updateModel(settings::kSshPasswordModel,passwordLine);
-        app->updateModel(settings::kSshGenButtonModel,"Generate new SSH password");
         plog(weak?"ssh server page: default password, change recommended":"ssh server page: password is set",0);
-    }
-    // "Generate new SSH password" button: creates a 16-char password, writes remote.conf, shows it once
-    static bool sshGenAction(void* self,const bmw::Parcel&) {
-        Entry* e=static_cast<Entry*>(self);
-        char password[20];
-        if(!settings::generatePassword(password,sizeof(password))) {
-            plog("ssh password generate: /dev/urandom failed",0);
-            return true;
-        }
-        if(!settings::writeRemoteConfPassword(password)) {
-            plog("ssh password generate: write to remote.conf failed",0);
-            return true;
-        }
-        char line[80];
-        snprintf(line,sizeof(line),"SSH password: %s (note it down)",password);
-        e->app->updateModel(settings::kSshPasswordModel,line);
-        e->sshShownPasswordMs=now_ms();
-        e->shownSshHash=0;
-        plog("ssh password generated and written to remote.conf",0);
-        webServerSync();
-        return true;
     }
     // a small text file whole, "" without one
     static void smallText(const char* path,char* out,size_t size) {
@@ -4654,8 +4632,6 @@ static bmw::IPluginApp* createImpl(bmw::IDispatcher& d,const char* name,const bm
     app->addHandler(kDrState,kFocus,onDr);
     app->addHandler(kDrYes,onDrYes);
     app->addHandler(kDrNo,onDrNo);
-    bmw::ActionDelegate onSshGen={&entry,&Entry::sshGenAction};
-    app->addHandler(settings::kSshGenAction,onSshGen);
     for(unsigned i=0;i<kHoldCount;++i){
         bmw::ActionDelegate onHold={&entry.slots[i],&Entry::holdFocus};
         bmw::ActionDelegate onHoldVisible={&entry.slots[i],&Entry::holdVisibility};
