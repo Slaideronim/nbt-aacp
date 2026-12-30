@@ -300,14 +300,34 @@ static int aa_svc_write_text(const char *path, const char *text)
     return 0;
 }
 
+/* every file the boot script copies in its core loop, plus the main library and the script itself:
+ * a slot missing any of these is broken and must not replace a working one */
+static int aa_svc_staging_complete(void)
+{
+    static const char *const need[] = {
+        "libNbtAndroidAutoMain.so", "boot.sh",
+        "native_service", "oneplus_native",
+        "nbt_knob", "nbt_hwvideo", "decode_runner",
+        "accessory_window", "fifo_http", 0
+    };
+    char path[512];
+    const char *const *f;
+    for (f = need; *f; ++f) {
+        if (snprintf(path, sizeof(path), "%s/slot/%s", AA_SVC_DIR, *f) >= (int)sizeof(path))
+            return 0;
+        if (!aa_svc_exists(path))
+            return 0;
+    }
+    return 1;
+}
+
 static int aa_svc_do_install(char slot)
 {
     char src[512], dst[512], slottext[3];
     int err = 0;
-    if (snprintf(src, sizeof(src), "%s/slot/libNbtAndroidAutoMain.so", AA_SVC_DIR) >= (int)sizeof(src) ||
-        !aa_svc_exists(src)) {
+    if (!aa_svc_staging_complete()) {
         (void)unlink(AA_SVC_REQUEST);
-        return AA_SVC_ERROR;
+        return AA_SVC_NONE;
     }
     if (aa_svc_mkdir_p(AA_SVC_RT) != 0) {
         (void)unlink(AA_SVC_REQUEST);

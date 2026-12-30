@@ -400,6 +400,16 @@ void* provenThread(void*) {
         noticeSet(0,0);
         return 0;
     }
+    {static const char* const need[]={"native_service","oneplus_native","boot.sh",
+        "nbt_knob","nbt_hwvideo","decode_runner","accessory_window","fifo_http"};
+    for(unsigned i=0;i<sizeof need/sizeof need[0];++i){
+        char c[160];slotPath(need[i],c,sizeof(c));
+        if(access(c,F_OK)!=0){plog("slot not proven: missing binary",0);noticeSet(0,0);return 0;}
+    }}
+    {char pidbuf[16]={};int sfd=open("/fs/ram3/nbt-aa-native/service.lock",O_RDONLY);
+    if(sfd>=0){read(sfd,pidbuf,sizeof(pidbuf)-1);close(sfd);}
+    int spid=atoi(pidbuf);
+    if(spid<=0||kill(spid,0)!=0){plog("slot not proven: native_service not running",spid);noticeSet(0,0);return 0;}}
     const int removed=unlink(mark)==0?1:0;
     char proven[160];slotPath(kSlotProven,proven,sizeof(proven));touch(proven);
     plog("slot ran 2 minutes: proven, its mark removed",removed);
