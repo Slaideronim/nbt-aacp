@@ -184,6 +184,20 @@ for action, slot, srm in (('install', None, False), ('install', 'b', True), ('un
     check(written.is_file() and written.name == 'UPD12345.BIN',
           'write_usb_update (%s, slot=%s, srm=%s) writes UPD12345.BIN' % (action, slot, srm))
 
+# --- P0: upgrade mode preserves existing loader (slot A stays untouched)
+data = m.build_swip_update(manifest, 'b', False, upgrade=True)
+with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+    members = tar.getmembers()
+    names = [member.name for member in members]
+    request = tar.extractfile(members[-1]).read()
+direct_loader = [name for name in names if '/Plugins/NbtAndroidAuto/' in name
+                 and '/NbtAndroidAutoUpdate/' not in name]
+check(not direct_loader, 'P0 upgrade: no loader bootstrap (existing loader preserved)')
+check(request == b'install b\n', 'P0 upgrade: targets slot B')
+check(any('/NbtAndroidAutoUpdate/slot/libNbtAndroidAutoMain.so' in name for name in names),
+      'P0 upgrade: slot B files are staged')
+check(not any('slot-a' in name for name in names), 'P0 upgrade: slot A not referenced')
+
 # --- the dry run sends only what reads
 unit = StandIn(dry_run=True)
 m.install(unit, lambda text: None)

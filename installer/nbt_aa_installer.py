@@ -564,8 +564,9 @@ def bootstrap_entries(manifest, srm=False):
     return [(e['target'], e['mode'], e['data']) for e in plugin]
 
 
-def build_swip_update(manifest, slot=None, srm=False, action='install'):
-    """The SWIP tar: staged files under NbtAndroidAutoUpdate, bootstrap files, request last."""
+def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=False):
+    """The SWIP tar: staged files under NbtAndroidAutoUpdate, bootstrap files, request last.
+    upgrade=True skips bootstrap_entries (the loader), preserving the existing loader on the car."""
     root_under_var = UPDATE_DIR[len('/var/'):]
     entries = []
     if action == 'uninstall':
@@ -577,10 +578,11 @@ def build_swip_update(manifest, slot=None, srm=False, action='install'):
             raise InstallError('Install needs slot A, B or auto.')
         for rel, mode, data in staged_entries(manifest, slot, srm):
             entries.append((root_under_var + '/' + rel, int(mode, 8), data))
-        for target, mode, data in bootstrap_entries(manifest, srm):
-            if not target.startswith('/var/'):
-                raise InstallError('bootstrap target outside /var: ' + target)
-            entries.append((target[len('/var/'):], int(mode, 8), data))
+        if not upgrade:
+            for target, mode, data in bootstrap_entries(manifest, srm):
+                if not target.startswith('/var/'):
+                    raise InstallError('bootstrap target outside /var: ' + target)
+                entries.append((target[len('/var/'):], int(mode, 8), data))
         entries.append((root_under_var + '/request', 0o644, ('install %s\n' % slot).encode('ascii')))
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode='w', format=tarfile.GNU_FORMAT) as tar:
@@ -758,7 +760,7 @@ def format_fat32(root, log=print):
 
 
 def write_usb_update(target, manifest, slot=None, srm=False, action='install', log=print,
-                     format_first=False, allow_fixed=False):
+                     format_first=False, allow_fixed=False, upgrade=False):
     """Build the selected SWIP update and write it atomically as UPD12345.BIN to a folder or formatted USB drive."""
     name = USB_BIN
     if action == 'uninstall':
@@ -766,7 +768,7 @@ def write_usb_update(target, manifest, slot=None, srm=False, action='install', l
     else:
         if slot is None:
             slot = 'auto'
-        data = build_swip_update(manifest, slot, srm)
+        data = build_swip_update(manifest, slot, srm, upgrade=upgrade)
     root, info = check_drive(target, allow_fixed=allow_fixed, allow_unformatted=format_first)
     if format_first:
         info = format_fat32(root, log)
@@ -1316,19 +1318,21 @@ def run_cli(args):
         usb_slot = args.slot or 'auto'
         if action == 'install' and usb_slot not in ('a', 'b', 'auto'):
             raise InstallError('USB install needs --slot a, --slot b or --slot auto')
+        upgrade = getattr(args, 'upgrade', False)
         if args.dry_run:
             if action == 'uninstall':
                 data = build_swip_update(manifest, action='uninstall')
                 label = 'uninstall'
             else:
-                data = build_swip_update(manifest, usb_slot, srm=args.srm)
-                label = 'slot %s, %s' % (usb_slot.upper(), 'with SRM' if args.srm else 'without SRM')
+                data = build_swip_update(manifest, usb_slot, srm=args.srm, upgrade=upgrade)
+                label = 'slot %s, %s%s' % (usb_slot.upper(), 'with SRM' if args.srm else 'without SRM',
+                                            ', upgrade (loader preserved)' if upgrade else '')
             print('DRY RUN: would write %s (%d bytes, SHA-256 %s, %s) to %s' % (
                 USB_BIN,
                 len(data), hashlib.sha256(data).hexdigest()[:16], label, args.drive))
             return
         write_usb_update(args.drive, manifest, usb_slot, srm=args.srm, action=action,
-                         format_first=args.format)
+                         format_first=args.format, upgrade=upgrade)
         return
     if args.dry_run and args.cli == 'reboot':
         print('  dry run, no reboot')
@@ -1625,6 +1629,8 @@ def main():
                         help='install: slot A, B or auto (the one not in use/default)')
     parser.add_argument('--srm', action='store_true',
                         help='install: also write the SRM support (/var/opt/sys/libnbt_aa_guard.so, srm.cfg; hook is in the slot)')
+    parser.add_argument('--upgrade', action='store_true',
+                        help='USB method: upgrade-only package that preserves the existing loader on the car')
     parser.add_argument('--drive',
                         help='USB method: target drive root (E:) or folder to receive the generated update file')
     parser.add_argument('--format', action='store_true',
