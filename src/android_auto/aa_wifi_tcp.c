@@ -121,3 +121,65 @@ void aa_tcp_close(int fd)
     if (fd >= 0)
         lwip_close(fd);
 }
+
+/* --- relay helpers: lwIP sockets for the phone side of the remote-service relay (aa_wifi_relay.c) --- */
+
+int aa_relay_lwip_listen(unsigned short port)
+{
+    int fd = lwip_socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    struct timeval tv;
+    int one = 1;
+    if (fd < 0)
+        return -1;
+    lwip_setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    tv.tv_sec = 1;
+    tv.tv_usec = 0;
+    lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = lwip_htons(port);
+    a.sin_addr.s_addr = lwip_htonl(INADDR_ANY);
+    if (lwip_bind(fd, (struct sockaddr*)&a, sizeof(a)) < 0 || lwip_listen(fd, 2) < 0) {
+        lwip_close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+int aa_relay_lwip_accept(int lfd)
+{
+    struct sockaddr_in peer;
+    socklen_t plen = sizeof(peer);
+    return lwip_accept(lfd, (struct sockaddr*)&peer, &plen);
+}
+
+int aa_relay_lwip_recv(int fd, void* buf, int size)
+{
+    return lwip_recv(fd, buf, (size_t)size, 0);
+}
+
+int aa_relay_lwip_send(int fd, const void* buf, int size)
+{
+    int off = 0;
+    while (off < size) {
+        int r = lwip_send(fd, (const char*)buf + off, (size_t)(size - off), 0);
+        if (r <= 0)
+            return -1;
+        off += r;
+    }
+    return 0;
+}
+
+void aa_relay_lwip_close(int fd)
+{
+    if (fd >= 0)
+        lwip_close(fd);
+}
+
+void aa_relay_lwip_shutdown(int fd)
+{
+    if (fd >= 0)
+        lwip_shutdown(fd, SHUT_RDWR);
+}

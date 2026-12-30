@@ -30,6 +30,7 @@
 
 #include "aa_video_capture.h"
 #include "aa_wifi.h"
+#include "aa_wifi_relay.h"
 #include "nbt_devices.h"
 #include "../wifi/wifi_link.h"
 
@@ -175,6 +176,7 @@ static void bring_up(void)
     g_up_now = 1;
     printf("AA_WIFI_LINK_UP ssid=\"%s\" ch=%u ip=%u.%u.%u.%u\n", g_up.ssid, g_up.channel,
            g_up.ip[0], g_up.ip[1], g_up.ip[2], g_up.ip[3]);
+    aa_relay_start();
 }
 
 static void take_down(const char* why)
@@ -182,6 +184,7 @@ static void take_down(const char* why)
     if (!g_up_now)
         return;
     g_up_now = 0;
+    aa_relay_stop();
     pthread_mutex_lock(&g_m);
     g_have_ip = 0;
     g_lease_ms = 0;
