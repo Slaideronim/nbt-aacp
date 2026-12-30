@@ -82,9 +82,8 @@ GERMAN = {
     # About (Settings, user 2026-12-06)
     144: 'Info',
     145: 'NBT AACP, CarPlay und Android Auto fuer BMW NBT',
-    146: '\u00a9 2026 Valentin Radu. Alle Rechte vorbehalten.',
-    147: 'https://github.com/valinet/nbt-android-auto',
-    148: 'Freie Software, nur nicht-kommerzielle Nutzung.',
+    146: '\u00a9 2027 Slaider. Alle Rechte vorbehalten.',
+    147: 'contact @mrSlaider',
     150: 'Neu starten und Slot A verwenden',
     151: 'Neu starten und Slot B verwenden',
     152: 'Head Unit neu starten und Slot A verwenden?',
@@ -195,9 +194,8 @@ ENGLISH = {
     # About (Settings, user 2026-12-06; 145..148 the user's words, 2026-12-07)
     144: 'About',
     145: 'NBT AACP, CarPlay and Android Auto for BMW NBT',
-    146: '\u00a9 2026 Valentin Radu. All rights reserved.',
-    147: 'https://github.com/valinet/nbt-android-auto',
-    148: 'This is free software, non-commercial use only.',
+    146: '\u00a9 2027 Slaider. All rights reserved.',
+    147: 'contact @mrSlaider',
     150: 'Reboot and use slot A',
     151: 'Reboot and use slot B',
     152: 'Reboot head unit and use slot A?',
