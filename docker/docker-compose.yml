@@ -12,6 +12,19 @@ services:
     command: >
       bash -c "python3 scripts/build_all.py && echo BUILD_OK"
 
+  qnx-builder-amd64:
+    build:
+      context: .
+      dockerfile: Dockerfile.qnx-builder-amd64
+      platforms:
+        - linux/amd64
+    volumes:
+      - ..:/build:rw
+      - build-cache:/build/local/cache
+    working_dir: /build
+    command: >
+      bash -c "python3 scripts/build_all.py --final && echo BUILD_OK"
+
   test-runner:
     build:
       context: .

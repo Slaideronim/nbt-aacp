@@ -224,6 +224,8 @@ def main():
                              "it: the plugin without REMOTE_HMI (with --coding REMOTE_HMI=nicht_aktiv ...)")
     parser.add_argument("--phone", choices=emulator.PHONES,
                         help="--emulator: the phone session it plays (default carplay; none = no phone connected)")
+    parser.add_argument("--final", action="store_true",
+                        help="release build: every component must build; a missing binary is a fatal error")
     args = parser.parse_args()
     started = time.monotonic()
 
@@ -247,7 +249,7 @@ def main():
     version = build_version(args.version)
     print("package version", version)
     fetch_nbt_aad(NBT_AAD)
-    out = build(args.compare, args.jobs)
+    out = build(args.compare, args.jobs, final=args.final)
     subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), version, "--built", str(out),
                     "--pem-dir", str(local_setup.AA_PEM)], check=True)
     if car:
@@ -301,7 +303,17 @@ def install_on_car(host, port, password, force=False, dry_run=False, slot=None):
         raise SystemExit("head unit: %s" % error)
 
 
-def build(compare, jobs=None):
+FINAL_REQUIRED = {
+    "oneplus_native", "native_service", "nbt_decoder", "nbt_carplay",
+    "nbt_wifi", "nbt_btlink", "nbt_iapgate", "nbt_remote",
+    "dropbear", "sftp-server", "libNbtAndroidAuto.so", "libNbtAndroidAutoMain.so",
+    "libnbt_a2i_shim.so", "libnbt_aa_hook.so", "libnbt_aa_guard.so",
+    "nbt_knob", "nbt_hwvideo", "nbt_cluster", "nbt_reset", "nbt_keygen",
+    "decode_runner", "fifo_http", "accessory_window",
+}
+
+
+def build(compare, jobs=None, final=False):
     """Stage everything in build/qnx-build-<time>/work and compile it there; returns build/qnx-build-<time>."""
     run_id = "qnx-build-" + time.strftime("%Y%m%dT%H%M%S")
     out = ROOT / "build" / run_id
@@ -312,20 +324,28 @@ def build(compare, jobs=None):
     add_nbt_aad(stage, NBT_AAD)
     add_repo_sources(stage)
     try:
-        add_ffmpeg(stage)   # FFmpeg for nbt_decoder; without it the other programs are still built
+        add_ffmpeg(stage)
     except (OSError, subprocess.CalledProcessError, SystemExit) as error:
+        if final:
+            raise SystemExit("--final: FFmpeg required: %s" % error)
         print("FFmpeg not available, nbt_decoder is skipped:", error)
     try:
-        add_carplay_deps(stage)   # lwIP, Monocypher, libopus, FAAD2 for nbt_carplay; without them it is skipped
+        add_carplay_deps(stage)
     except (OSError, subprocess.CalledProcessError, SystemExit) as error:
+        if final:
+            raise SystemExit("--final: CarPlay deps required: %s" % error)
         print("lwIP / Monocypher not available, nbt_carplay is skipped:", error)
     try:
-        add_wifi_deps(stage)   # FreeBSD's rtwn headers for nbt_wifi; without them it is skipped
+        add_wifi_deps(stage)
     except (OSError, subprocess.CalledProcessError, SystemExit) as error:
+        if final:
+            raise SystemExit("--final: Wi-Fi deps required: %s" % error)
         print("FreeBSD rtwn headers not available, nbt_wifi is skipped:", error)
     try:
-        add_ssh_deps(stage)   # Dropbear and OpenSSH's sftp-server; without them SSH and SFTP are left out
+        add_ssh_deps(stage)
     except (OSError, subprocess.CalledProcessError, SystemExit) as error:
+        if final:
+            raise SystemExit("--final: SSH deps required: %s" % error)
         print("Dropbear / OpenSSH not available, dropbear and sftp-server are skipped:", error)
     if compare:
         add_expected(stage, compare.resolve())
@@ -336,9 +356,14 @@ def build(compare, jobs=None):
         built = build_qnx.build(work, programs, local_setup.HMI_LIBS, out / "build.log", jobs)
     except SystemExit as error:
         raise SystemExit("%s\nfull log: %s" % (error, out / "build.log"))
+    missing = []
     for name in PROGRAMS:
         if name not in built:
             print("not built:", name)
+            if final and name in FINAL_REQUIRED:
+                missing.append(name)
+    if missing:
+        raise SystemExit("--final: required binaries not built: %s" % ", ".join(sorted(missing)))
     resources = out / "plugin-resources"
     subprocess.run([sys.executable, str(ROOT / "src/idrive/make_aa_entry_resources.py"), str(resources)], check=True)
     shutil.copy(ROOT / "scripts/nbt-aa-boot.sh", programs / "boot.sh")

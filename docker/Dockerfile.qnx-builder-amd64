@@ -1,0 +1,24 @@
+# QNX 6.5 cross-compiler on amd64 with i386 multilib.
+# Workaround for ARM64 hosts where linux/386 Docker containers fail (binfmt_misc).
+# The QNX toolchain is i386; i386 multilib lets it run under x86_64 QEMU emulation.
+FROM --platform=linux/amd64 debian:bookworm-slim
+
+ARG QNX_SRC_IMAGE=andreluizpd/qnx-qcc-docker:6.5.0
+# QNX SDK: copied from the i386 image at build time, or mounted at run time.
+# When mounted, skip the COPY: docker build --build-arg QNX_MOUNT=1
+ARG QNX_MOUNT=0
+
+RUN dpkg --add-architecture i386 && \
+    apt-get update && apt-get install -y --no-install-recommends \
+        libc6:i386 libstdc++6:i386 \
+        git python3 make wget ca-certificates yasm file && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+ENV NBT_QNX650=/opt/qnx650
+ENV QNX_HOST=/opt/qnx650/host/linux/x86
+ENV QNX_TARGET=/opt/qnx650/target/qnx6
+ENV QNX_CONFIGURATION=/etc/qnx
+ENV PATH=/opt/qnx650/host/linux/x86/usr/bin:$PATH
+
+WORKDIR /build
+ENTRYPOINT ["/bin/bash"]
