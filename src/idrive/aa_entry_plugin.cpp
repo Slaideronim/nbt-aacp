@@ -1337,11 +1337,11 @@ public:
         app->updateModel(settings::kSshPageModel,"Remote Access");
         plog(up?(active?"wireless page: wifi ap active":"wireless page: wifi ap saved"):"wireless page: wifi ap not found",0);
     }
-    // Remote Access page (79): SSH/SFTP and Web Server toggles, IP and port
+    int shownSshPage = 0;
     void sshInfoModels() {
         app->updateModel(settings::kSshPageModel,"Remote Access");
         app->updateModel(settings::kSshPortModel,"Port: 8000");
-        plog("remote access page: shown",0);
+        if (!shownSshPage) { plog("remote access page: shown",0); shownSshPage = 1; }
     }
     // a small text file whole, "" without one
     static void smallText(const char* path,char* out,size_t size) {

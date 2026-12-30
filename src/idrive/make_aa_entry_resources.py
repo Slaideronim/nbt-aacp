@@ -126,6 +126,7 @@ GERMAN = {
     300: 'Deinstallieren',
     301: 'CarPlay / Android Auto entfernen?',
     302: 'Deinstallation konnte nicht vorgemerkt werden',
+    303: '(keine Eintraege)',
     305: 'USB-Geraet nicht aktiv',
 }
 ENGLISH = {
