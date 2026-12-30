@@ -1,0 +1,2 @@
+Place this file on a FAT32 USB stick to temporarily disable the AACP plugin.
+Remove it and restart iDrive to re-enable.
