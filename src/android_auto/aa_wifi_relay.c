@@ -1,4 +1,4 @@
-/* Remote-service relay for Wireless Android Auto: phone → lwIP → QNX loopback → nbt_remote.
+/* Remote-service relay for Wireless Android Auto: phone -> lwIP -> QNX loopback -> nbt_remote.
  *
  * During a Wireless AA session the phone's network ends in this program's lwIP stack (aa_wifi.c).
  * nbt_remote listens on the head unit's own interfaces (127.0.0.1:<port>). This relay bridges the
@@ -18,6 +18,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,19 +38,27 @@ void aa_relay_lwip_shutdown(int fd);
 
 #define RELAY_MAX   2
 #define RELAY_BUF   4096
+#ifndef RT_DIR
 #define RT_DIR      "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
+#endif
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_cv = PTHREAD_COND_INITIALIZER;
 static int g_count;
 static volatile int g_stop;
 static pthread_t g_thread;
 static int g_started;
+static int g_listen_fd = -1;
 
 struct relay {
     int phone;          /* lwIP fd */
     int car;            /* POSIX fd (loopback) */
     volatile int over;
-    int threads;
+    int threads;        /* 2 when both directions run, 1 after one exits */
 };
 
 static int remote_enabled(void)
@@ -92,6 +101,7 @@ static void leave(struct relay* r)
     last = --r->threads == 0;
     if (last)
         --g_count;
+    pthread_cond_signal(&g_cv);
     pthread_mutex_unlock(&g_mx);
     if (last) {
         aa_relay_lwip_close(r->phone);
@@ -112,7 +122,7 @@ static void* to_car(void* arg)
         if (n <= 0)
             break;
         while (at < n) {
-            const int k = (int)send(r->car, b + at, (size_t)(n - at), 0);
+            const int k = (int)send(r->car, b + at, (size_t)(n - at), MSG_NOSIGNAL);
             if (k <= 0 && !(k < 0 && errno == EINTR))
                 break;
             at += k > 0 ? k : 0;
@@ -145,32 +155,37 @@ static int pass_on(int phone, unsigned short to)
 {
     struct relay* r;
     struct sockaddr_in a;
-    struct timeval tv = {1, 0};
+    struct timeval tv = {2, 0};
     pthread_attr_t attr;
-    pthread_t t;
+    pthread_t t1, t2;
     const int one = 1;
     int full;
     const int car = socket(AF_INET, SOCK_STREAM, 0);
     if (car < 0)
         return -1;
+    setsockopt(car, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(car, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
     a.sin_port = htons(to);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    r = (struct relay*)calloc(1, sizeof(*r));
-    if (!r || connect(car, (struct sockaddr*)&a, sizeof(a))) {
-        free(r);
+    if (connect(car, (struct sockaddr*)&a, sizeof(a))) {
         close(car);
         return -1;
     }
     setsockopt(car, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-    setsockopt(car, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    r = (struct relay*)calloc(1, sizeof(*r));
+    if (!r) {
+        close(car);
+        return -1;
+    }
     r->phone = phone;
     r->car = car;
     r->threads = 2;
     pthread_mutex_lock(&g_mx);
     full = g_count >= RELAY_MAX;
-    g_count += !full;
+    if (!full)
+        ++g_count;
     pthread_mutex_unlock(&g_mx);
     if (full) {
         free(r);
@@ -180,11 +195,22 @@ static int pass_on(int phone, unsigned short to)
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     pthread_attr_setstacksize(&attr, 64 * 1024);
-    if (pthread_create(&t, &attr, to_car, r)) {
-        r->threads = 1;
-        leave(r);
-    } else if (pthread_create(&t, &attr, to_phone, r))
-        leave(r);
+    if (pthread_create(&t1, &attr, to_car, r)) {
+        pthread_attr_destroy(&attr);
+        pthread_mutex_lock(&g_mx);
+        --g_count;
+        pthread_cond_signal(&g_cv);
+        pthread_mutex_unlock(&g_mx);
+        close(car);
+        free(r);
+        return -1;
+    }
+    if (pthread_create(&t2, &attr, to_phone, r)) {
+        /* to_car thread is running; signal it to stop and it will clean up */
+        r->over = 1;
+        shutdown(car, SHUT_RDWR);
+        aa_relay_lwip_shutdown(phone);
+    }
     pthread_attr_destroy(&attr);
     return 0;
 }
@@ -199,6 +225,7 @@ static void* relay_main(void* arg)
         printf("AA_RELAY_BIND_FAILED port=%u\n", p);
         return 0;
     }
+    g_listen_fd = s;
     printf("AA_RELAY_LISTENING port=%u\n", p);
     while (!g_stop) {
         const int c = aa_relay_lwip_accept(s);
@@ -216,6 +243,20 @@ static void* relay_main(void* arg)
             printf("AA_RELAY_CONNECTED port=%u\n", p);
     }
     aa_relay_lwip_close(s);
+    g_listen_fd = -1;
+
+    /* wait for all relay workers to finish (bounded: 3 seconds) */
+    {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 3;
+        pthread_mutex_lock(&g_mx);
+        while (g_count > 0)
+            if (pthread_cond_timedwait(&g_cv, &g_mx, &ts))
+                break;
+        pthread_mutex_unlock(&g_mx);
+    }
+
     puts("AA_RELAY_STOPPED");
     return 0;
 }
@@ -226,6 +267,11 @@ int aa_relay_start(void)
         return 0;
     g_stop = 0;
     g_count = 0;
+    g_listen_fd = -1;
+
+    /* SIGPIPE from a closed socket must not kill the process */
+    signal(SIGPIPE, SIG_IGN);
+
     if (pthread_create(&g_thread, 0, relay_main, 0) != 0)
         return -1;
     g_started = 1;
@@ -237,6 +283,9 @@ void aa_relay_stop(void)
     if (!g_started)
         return;
     g_stop = 1;
+    /* close the listener so accept() unblocks */
+    if (g_listen_fd >= 0)
+        aa_relay_lwip_shutdown(g_listen_fd);
     pthread_join(g_thread, 0);
     g_started = 0;
 }
