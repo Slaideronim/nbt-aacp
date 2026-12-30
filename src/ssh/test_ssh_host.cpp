@@ -26,8 +26,15 @@ static void mkdir_p(const char* path) {
 }
 
 static void writeConf(const char* content) {
-    char confpath[400]; snprintf(confpath, sizeof(confpath), "%s%s%s", g_tmpdir, settings::kPkgDir, "remote.conf");
-    FILE* f = fopen(confpath, "w");
+    char dir[400], confpath[400], slotpath[400];
+    FILE* f;
+    snprintf(dir, sizeof(dir), "%s%sslot-a", g_tmpdir, settings::kPkgDir);
+    mkdir(dir, 0755);
+    snprintf(slotpath, sizeof(slotpath), "%s%sslot", g_tmpdir, settings::kPkgDir);
+    f = fopen(slotpath, "w");
+    if (f) { fputs("a\n", f); fclose(f); }
+    snprintf(confpath, sizeof(confpath), "%s/remote.conf", dir);
+    f = fopen(confpath, "w");
     if (f) { fputs(content, f); fclose(f); }
 }
 

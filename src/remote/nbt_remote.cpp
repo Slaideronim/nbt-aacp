@@ -2391,8 +2391,9 @@ int main(int argc, char** argv) {
     }
     {
         const char s = settings::slotSelected();
-        const Str slotConf = settings::g_top + Str(RT_DIR "/slot-") + s + "/remote.conf";
-        if (s && access(slotConf.c_str(), R_OK) == 0) g_confPath = slotConf;
+        if (s) {
+            g_confPath = settings::g_top + Str(RT_DIR "/slot-") + s + "/remote.conf";
+        }
     }
     if (readFile(g_confPath, &text)) err = conf::parse(text, &g_conf);
     if (err.empty() && !port.empty()) err = conf::set(&g_conf, "port", port);

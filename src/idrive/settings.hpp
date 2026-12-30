@@ -445,14 +445,13 @@ static inline bool wifiApInfo(char adapter[64], char ssid[64], char password[128
     return ssid[0]!=0;
 }
 
-// Read password= from remote.conf (slot-specific first, then shared RT_DIR); "" if missing
+// Read password= from the running slot's remote.conf; "" if missing
 static inline void remoteConfPassword(char* out, size_t size) {
     out[0]=0;
     char path[200];
     const char s=slotSelected();
     snprintf(path,sizeof(path),"%s%sslot-%c/remote.conf",g_top,kPkgDir,s);
     int fd=open(path,O_RDONLY);
-    if(fd<0){snprintf(path,sizeof(path),"%s%s%s",g_top,kPkgDir,"remote.conf");fd=open(path,O_RDONLY);}
     if(fd<0)return;
     char buf[1024]; const int n=read(fd,buf,sizeof(buf)-1); close(fd);
     if(n<=0)return;
