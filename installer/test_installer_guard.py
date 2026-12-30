@@ -193,6 +193,8 @@ with tarfile.open(fileobj=io.BytesIO(data)) as tar:
 direct_loader = [name for name in names if '/Plugins/NbtAndroidAuto/' in name
                  and '/NbtAndroidAutoUpdate/' not in name]
 check(not direct_loader, 'P0 upgrade: no loader bootstrap (existing loader preserved)')
+staged_plugin = [name for name in names if '/NbtAndroidAutoUpdate/plugin/' in name]
+check(not staged_plugin, 'P0 upgrade: no loader/manifest in staging either')
 check(request == b'install b\n', 'P0 upgrade: targets slot B')
 check(any('/NbtAndroidAutoUpdate/slot/libNbtAndroidAutoMain.so' in name for name in names),
       'P0 upgrade: slot B files are staged')

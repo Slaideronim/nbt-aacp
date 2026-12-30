@@ -526,8 +526,9 @@ def _entry_target(entry):
     return entry['target']
 
 
-def staged_entries(manifest, slot, srm=False):
-    """[(path under UPDATE_DIR, mode string, bytes)] for the boot service (slot/plugin/rt/sys)."""
+def staged_entries(manifest, slot, srm=False, upgrade=False):
+    """[(path under UPDATE_DIR, mode string, bytes)] for the boot service (slot/plugin/rt/sys).
+    upgrade=True excludes plugin/ (the shared loader and manifest), preserving the existing one."""
     if slot not in ('a', 'b', 'auto'):
         raise InstallError('Install needs slot A, B or auto.')
     entries = []
@@ -536,6 +537,8 @@ def staged_entries(manifest, slot, srm=False):
         if target.startswith('{slot}/'):
             rel = 'slot/' + target[len('{slot}/'):]
         elif target.startswith(PLUGIN_DIR + '/'):
+            if upgrade:
+                continue
             rel = 'plugin/' + target[len(PLUGIN_DIR) + 1:]
         elif target.startswith(RT_DIR + '/'):
             rel = 'rt/' + target[len(RT_DIR) + 1:]
@@ -576,7 +579,7 @@ def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=
             slot = 'auto'
         if slot not in ('a', 'b', 'auto'):
             raise InstallError('Install needs slot A, B or auto.')
-        for rel, mode, data in staged_entries(manifest, slot, srm):
+        for rel, mode, data in staged_entries(manifest, slot, srm, upgrade):
             entries.append((root_under_var + '/' + rel, int(mode, 8), data))
         if not upgrade:
             for target, mode, data in bootstrap_entries(manifest, srm):
