@@ -1651,18 +1651,7 @@ bool saveSetting(const char* key, const Str& value) {
 void post(Conn* c, const web::Request& r) {
     Map f = web::fields(r.body);
     if (r.path == "/password") {
-        const Str now = f["newPassword"];
-        conf::Conf test;
-        Str msg;
-        if (f["currentPassword"] != g_conf.password)
-            msg = "The supplied current password does not match the current password of the system. Double check your input and try again.";
-        else if (now != f["confirmNewPassword"])
-            msg = "The supplied new password and confirmation password do not match. Double check your input and try again.";
-        else if (!conf::set(&test, "password", now).empty() || web::trim(now) != now)
-            msg = "The new password needs 1 to 64 printable characters.";
-        else if (!saveSetting("password", now)) msg = "Unable to change password. Please try again later.";
-        else { g_conf.password = now; rotateSessionToken(); say("web: %s changed the password", c->peer.c_str()); }
-        redirect(c, back("password", msg));
+        redirect(c, back("password", "Credentials are set by the owner at build time and cannot be changed here."));
     } else if (r.path == "/language") {
         if (!knownLanguage(f["language"]) || !saveSetting("language", f["language"])) {
             redirect(c, back("language", "An error has occured while saving your changes. Please try again later."));

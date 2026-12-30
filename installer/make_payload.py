@@ -219,6 +219,10 @@ def main():
         print('including SRM support:', srm_src)
     else:
         print('leaving out SRM support: libnbt_aa_guard.so / libnbt_aa_hook.so not in', srm_src)
+    remote_conf = REPO / 'local' / 'remote.conf'
+    if remote_conf.is_file():
+        files = list(files) + [(remote_conf, 'rt/remote.conf', RT + '/remote.conf', '600')]
+        print('including', remote_conf, '(owner credentials)')
     if OUT.exists():
         shutil.rmtree(OUT)
     entries = []
