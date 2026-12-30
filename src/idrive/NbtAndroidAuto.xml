@@ -388,17 +388,19 @@
           <label id="5015" model="6077" text="Network name: (not set)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="5016" model="6078" text="Wi-Fi password: (not set)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="5017" model="6079" text="IP address: 192.168.105.1"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <!-- SSH Server sub-page -->
-          <button id="4480" action="4482" model="6075" text="SSH Server"/>
+          <!-- Remote Access sub-page -->
+          <button id="4480" action="4482" model="6075" text="Remote Access"/>
         </components>
       </hmiState>
-      <!-- SSH Server: SSH enable toggle, port and credentials display (from Developer Options); accessible via Wireless -->
-      <hmiState id="79" parentId="71" textModel="6075" text="SSH Server">
+      <!-- Remote Access: SSH/SFTP and Web Server toggles, IP and port display -->
+      <hmiState id="79" parentId="71" textModel="6075" text="Remote Access">
         <components>
           <!-- ssh-server: Dropbear and its sftp-server on the same port, through nbt_remote (docs/REMOTE.md) -->
-          <checkbox id="3303" action="3304" model="3305" text="Enable SSH and SFTP on port 8000"/>
+          <checkbox id="3303" action="3304" model="3305" text="Enable SSH and SFTP"/>
+          <!-- web-server: iDrive in the browser (nbt_remote), at once and at every boot -->
+          <checkbox id="3300" action="3301" model="3302" text="Enable Web Server"/>
+          <label id="5020" model="6079" text="IP address: 192.168.105.1"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="5018" model="6080" text="Port: 8000"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="5019" model="6081" text="SSH password: (not set)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
         </components>
       </hmiState>
       <!-- the selection pages: a list of the options (settings.hpp kChoices), a check mark at the chosen one -->
@@ -529,9 +531,7 @@
         <components>
           <label id="900" model="901" text="Options marked * apply after System &gt; Reboot"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <button id="1088" action="1089" model="1090" text="Logging"/>
-          <!-- web-server: iDrive in the browser (nbt_remote), at once and at every boot -->
-          <checkbox id="3300" action="3301" model="3302" text="Enable web interface on port 8000"/>
-          <!-- ssh-server moved to Connections > Wireless > SSH Server (page 79) -->
+          <!-- web-server and ssh-server moved to Connections > Wireless > Remote Access (page 79) -->
           <!-- decoder.debuginteraction: the picture stays hidden, to watch what iDrive does on our pages -->
           <checkbox id="835" action="725" model="789" text="Hide image"/>
           <checkbox id="831" action="721" model="796" text="Decode picture in software *"/>
@@ -570,9 +570,8 @@
       <hmiState id="52" parentId="42" textModel="1027" text="About">
         <components>
           <label id="1028" model="1029" text="NBT AACP, CarPlay and Android Auto for BMW NBT"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="1030" model="1031" text="&#169; 2026 Valentin Radu. All rights reserved."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="1032" model="1033" text="https://github.com/valinet/nbt-android-auto"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="1034" model="1035" text="This is free software, non-commercial use only."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1030" model="1031" text="&#169; 2027 Slaider. All rights reserved."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1032" model="1033" text="contact @mrSlaider"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1040" model="1041" text="Slot A (in use):"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1042" model="1043" text="Slot B:"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <button id="1044" action="1045" model="1046" text="Reboot and use slot B"/>

@@ -56,21 +56,10 @@ int main() {
     settings::remoteConfPassword(rb, sizeof(rb));
     REQUIRE(strcmp(rb, "ownerSecret42") == 0, "remoteConfPassword reads password from remote.conf");
 
-    /* --- sshPasswordSafe --- */
-    writeConf("password=admin\n");
-    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'admin'");
-    writeConf("password=root\n");
-    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'root'");
-    writeConf("password=password\n");
-    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects 'password'");
-    writeConf("password=myS3cureP4ss!\n");
-    REQUIRE(settings::sshPasswordSafe(), "sshPasswordSafe accepts strong password");
-
     /* --- remoteConfPassword with no password= line --- */
     writeConf("bind=0.0.0.0\nport=8000\nuser=admin\n");
     settings::remoteConfPassword(rb, sizeof(rb));
     REQUIRE(rb[0] == '\0', "remoteConfPassword empty when no password= line");
-    REQUIRE(!settings::sshPasswordSafe(), "sshPasswordSafe rejects empty password");
 
     /* --- wifiApField --- */
     const char* aptext = "ssid TestNet\npassphrase secret123\nchannel 6\nbssid aa:bb:cc:dd:ee:ff\nname RTL8812BU\n";

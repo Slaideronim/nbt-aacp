@@ -404,7 +404,7 @@ static const char* const kWifiApKept="/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi
 // New iDrive model IDs for the Wireless page additions (raDataModel, free text set by the plugin)
 static const unsigned kWifiAdapterModel=6076, kWifiSsidModel=6077, kWifiPasswordModel=6078;
 static const unsigned kWifiIpModel=6079, kSshPageModel=6075;
-static const unsigned kSshPortModel=6080, kSshPasswordModel=6081;
+static const unsigned kSshPortModel=6080;
 
 // Parse "key value\n" format: returns the value for key into out, "" if missing
 static inline void wifiApField(const char* text, const char* key, char* out, size_t size) {
@@ -467,14 +467,6 @@ static inline void remoteConfPassword(char* out, size_t size) {
         const char* nl=strchr(p,'\n');
         p=nl?nl+1:0;
     }
-}
-
-// sshPasswordSafe below uses remoteConfPassword; generatePassword and writeRemoteConfPassword removed:
-// the owner sets their password through remote.conf or the Web Password page
-
-static inline bool sshPasswordSafe() {
-    char pw[128]; remoteConfPassword(pw,sizeof(pw));
-    return pw[0] && strcmp(pw,"admin") && strcmp(pw,"root") && strcmp(pw,"password");
 }
 
 }   // namespace settings

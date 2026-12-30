@@ -264,7 +264,7 @@ const unsigned kPageBit=1024;
 const struct { unsigned state; const char* name; } kPages[]={{65,"connections focus"},{66,"display focus"},{67,"sound focus"},
     {68,"interaction focus"},{58,"navigation focus"},{77,"developer options focus"},{74,"overlay focus"},{70,"usb devices focus"},
     {73,"manage usb devices focus"},{71,"wireless devices focus"},{50,"forward buttons focus"},{78,"overlay info focus"},
-    {79,"ssh server focus"}};
+    {79,"remote access focus"}};
 const int kPageCount=sizeof(kPages)/sizeof(kPages[0]);
 const unsigned kUsbPageBit=kPageBit<<7, kForgetPageBit=kPageBit<<8, kBtPageBit=kPageBit<<9, kForwardPageBit=kPageBit<<10, kOverlayPageBit=kPageBit<<6;
 const unsigned kSshPageBit=kPageBit<<12;
@@ -1085,12 +1085,11 @@ public:
     TargetPoll target;
     KeyWatch keyWatch;
     HoldSlot slots[kHoldCount];
-    long long sshShownPasswordMs;
-    unsigned shownWifiHash, shownSshHash;
+    unsigned shownWifiHash;
     Entry():app(0),stopping(false),polling(false),running(false),linesOff(0),arriving(0),behindOffMs(0),behindArrival(false),focusMask(0),visibleMask(0),menuMask(0),
             shownText(0),shownListenText(0),shownTitle(0),shownListen(-1),shownListenEnabled(-1),shownStepping(-1),window(0),holds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),
             backAdvanced(~0u,"back to the page before (BACK), a menu page has the focus"),backAbout(16,"back to the about page (BACK), there"),backDr(512,"back to the dead reckoning page (BACK), there"),showUntilMs(0),showRetryAtMs(0),showAnyway(false) {
-        checker.e=this; verifier.e=this; redirectCheck.e=this; target.e=this; keyWatch.e=this; backAdvanced.e=this; backAbout.e=this; backDr.e=this; shownDrReset=-1; sshShownPasswordMs=0; shownWifiHash=0; shownSshHash=0;
+        checker.e=this; verifier.e=this; redirectCheck.e=this; target.e=this; keyWatch.e=this; backAdvanced.e=this; backAbout.e=this; backDr.e=this; shownDrReset=-1; shownWifiHash=0;
         shownStep[0]=0;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
         for(int i=0;i<kBoxCount;++i){shownBox[i]=-1;boxSlots[i].e=this;boxSlots[i].i=i;}
@@ -1141,7 +1140,7 @@ public:
             shownListenText=0;shownListen=shownListenEnabled=-1;
             for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;
             for(int i=0;i<kGreyedCount;++i)shownGreyed[i]=-1;
-            shownWifiHash=0;shownSshHash=0;
+            shownWifiHash=0;
             for(int c=0;c<kChoiceCount;++c)if(menuMask&kRowPage[c])shownChoice[c]=shownRow[c]=-1;   // a row's list and its options: on the row's page only (no table is freed)
             shownGain=shownDpi=-1;
             if(menuMask&kOverlayPageBit)shownOverlayRow=-1;
@@ -1335,30 +1334,14 @@ public:
         app->updateModel(settings::kWifiSsidModel,ssidLine);
         app->updateModel(settings::kWifiPasswordModel,passwordLine);
         app->updateModel(settings::kWifiIpModel,ipLine);
-        app->updateModel(settings::kSshPageModel,"SSH Server");
+        app->updateModel(settings::kSshPageModel,"Remote Access");
         plog(up?(active?"wireless page: wifi ap active":"wireless page: wifi ap saved"):"wireless page: wifi ap not found",0);
     }
-    // SSH Server page (79): SSH enable, port, password display
+    // Remote Access page (79): SSH/SFTP and Web Server toggles, IP and port
     void sshInfoModels() {
-        if(sshShownPasswordMs && now_ms()-sshShownPasswordMs<10000)return;
-        sshShownPasswordMs=0;
-        char password[128];
-        settings::remoteConfPassword(password,sizeof(password));
-        const bool weak=!password[0]||!strcmp(password,"admin")||!strcmp(password,"root")||!strcmp(password,"password");
-        unsigned h=2166136261u;
-        for(const char* s=password;*s;++s)h=(h^(unsigned char)*s)*16777619u;
-        h=(h^(weak?1u:2u))*16777619u;
-        if(h==shownSshHash)return;
-        shownSshHash=h;
-        app->updateModel(settings::kSshPageModel,"SSH Server");
+        app->updateModel(settings::kSshPageModel,"Remote Access");
         app->updateModel(settings::kSshPortModel,"Port: 8000");
-        char passwordLine[80];
-        if(weak)
-            snprintf(passwordLine,sizeof(passwordLine),"SSH password: %s (change recommended)",password[0]?password:"(default)");
-        else
-            snprintf(passwordLine,sizeof(passwordLine),"SSH password: set (%u chars)",(unsigned)strlen(password));
-        app->updateModel(settings::kSshPasswordModel,passwordLine);
-        plog(weak?"ssh server page: default password, change recommended":"ssh server page: password is set",0);
+        plog("remote access page: shown",0);
     }
     // a small text file whole, "" without one
     static void smallText(const char* path,char* out,size_t size) {
@@ -1600,11 +1583,6 @@ public:
         if(tm-e->lastBoxMs<300){plog("checkbox ignored: pressed just before",(int)b.action);return true;}
         e->lastBoxMs=tm;
         const bool enabling=!boxTicked(slot->i);
-        if(enabling&&b.flag==kFlagSshServer&&!settings::sshPasswordSafe()) {
-            plog("ssh enable blocked: set a non-default password first",0);
-            if(e->app)e->app->updateModel(settings::kSshPasswordModel,"Set a password before enabling SSH");
-            return true;
-        }
         boxSet(slot->i,enabling);
         plog("checkbox, action",(int)b.action);
         plog("  ticked now",boxTicked(slot->i)?1:0);
