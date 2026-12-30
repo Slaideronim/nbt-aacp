@@ -22,29 +22,48 @@ services:
     working_dir: /project
     command: >
       bash -c "
-        set -e
+        rc=0
         echo '=== Host tests ==='
         mkdir -p /output/tests
-        for t in $(find src -name 'test_*_host.c' -o -name 'test_*_host.cpp' | sort); do
-          name=$(basename $t | sed 's/\\.[^.]*$//')
-          d=$(dirname $t)
-          if [[ $t == *.cpp ]]; then
-            g++ -std=c++11 -Wall -Wextra -I src/idrive -I $d $t -o /output/tests/$name 2>/output/tests/${name}_build.err && \
-            /output/tests/$name > /output/tests/${name}.log 2>&1 && echo PASS: $name || echo FAIL: $name
+        for t in $$(find src -name 'test_*_host.c' -o -name 'test_*_host.cpp' | sort); do
+          name=$$(basename $$t | sed 's/\\.[^.]*$$//')
+          d=$$(dirname $$t)
+          if [[ $$t == *.cpp ]]; then
+            if g++ -std=c++11 -Wall -Wextra -I src/idrive -I $$d $$t -o /output/tests/$$name 2>/output/tests/$${name}_build.err && \
+               /output/tests/$$name > /output/tests/$${name}.log 2>&1; then
+              echo PASS: $$name
+            else
+              echo FAIL: $$name; rc=1
+            fi
           else
-            gcc -std=c11 -D_POSIX_C_SOURCE=199309L -Wall -Wextra -I src/android_auto -I src/carplay -I src/ssh -I src/idrive -I $d $t -lpthread -lm -o /output/tests/$name 2>/output/tests/${name}_build.err && \
-            /output/tests/$name > /output/tests/${name}.log 2>&1 && echo PASS: $name || echo FAIL: $name
+            if gcc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-function -pthread \
+               -I src/android_auto -I src/carplay -I src/ssh -I src/idrive -I $$d $$t -lpthread -lm \
+               -o /output/tests/$$name 2>/output/tests/$${name}_build.err && \
+               /output/tests/$$name > /output/tests/$${name}.log 2>&1; then
+              echo PASS: $$name
+            else
+              echo FAIL: $$name; rc=1
+            fi
           fi
         done
         echo '=== WiFi tests (MbedTLS 3.6.7) ==='
-        gcc -std=gnu99 -Wall -Wextra -I src/wifi \
+        if gcc -std=gnu99 -Wall -Wextra -I src/wifi \
           src/wifi/test_wifi_host.c src/wifi/wifi_crypto.c src/wifi/wifi_ap.c src/wifi/wifi_dhcp.c src/wifi/wifi_link.c src/wifi/wifi_conf.c \
           -lmbedcrypto -o /output/tests/test_wifi_host 2>/output/tests/test_wifi_host_build.err && \
-        /output/tests/test_wifi_host > /output/tests/test_wifi_host.log 2>&1 && echo PASS: test_wifi_host || echo FAIL: test_wifi_host
+          /output/tests/test_wifi_host > /output/tests/test_wifi_host.log 2>&1; then
+          echo PASS: test_wifi_host
+        else
+          echo FAIL: test_wifi_host; rc=1
+        fi
         echo '=== Installer guard ==='
-        python3 installer/test_installer_guard.py > /output/tests/installer_guard.log 2>&1 || true
+        if python3 installer/test_installer_guard.py > /output/tests/installer_guard.log 2>&1; then
+          echo PASS: installer_guard
+        else
+          echo FAIL: installer_guard; rc=1
+        fi
         tail -5 /output/tests/installer_guard.log
         echo TESTS_DONE
+        exit $$rc
       "
 
   emulator:
