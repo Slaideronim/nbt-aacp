@@ -1364,10 +1364,10 @@ public:
             snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: -");
             snprintf(ipLine,sizeof(ipLine),"IP address: -");
         } else {
-            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s (saved)",adapter[0]?adapter:"connected");
+            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s (checking...)",adapter[0]?adapter:"unknown");
             snprintf(ssidLine,sizeof(ssidLine),"Network name: %s",ssid);
             snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: %s",password);
-            snprintf(ipLine,sizeof(ipLine),"IP address: (not active)");
+            snprintf(ipLine,sizeof(ipLine),"Status: checking...");
         }
         app->updateModel(settings::kWifiAdapterModel,adapterLine);
         app->updateModel(settings::kWifiSsidModel,ssidLine);
