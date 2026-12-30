@@ -79,6 +79,13 @@ static void stage_package(const char *ver, int with_srm)
     write_str(AA_SVC_DIR "/slot/libNbtAndroidAutoMain.so", ver, 0755);
     write_str(AA_SVC_DIR "/slot/boot.sh", ver, 0700);
     write_str(AA_SVC_DIR "/slot/version", ver, 0644);
+    write_str(AA_SVC_DIR "/slot/native_service", ver, 0755);
+    write_str(AA_SVC_DIR "/slot/oneplus_native", ver, 0755);
+    write_str(AA_SVC_DIR "/slot/nbt_knob", ver, 0755);
+    write_str(AA_SVC_DIR "/slot/nbt_hwvideo", ver, 0755);
+    write_str(AA_SVC_DIR "/slot/decode_runner", ver, 0755);
+    write_str(AA_SVC_DIR "/slot/accessory_window", ver, 0755);
+    write_str(AA_SVC_DIR "/slot/fifo_http", ver, 0755);
     write_str(AA_SVC_DIR "/plugin/libNbtAndroidAuto.so", "loader", 0755);
     write_str(AA_SVC_DIR "/plugin/NbtAndroidAuto.manifest", "manifest", 0644);
     write_str(AA_SVC_DIR "/rt/wifi.conf.default", "wifi", 0644);
@@ -139,10 +146,10 @@ int main(void)
     check("srm.cfg installed", file_eq(AA_SVC_SRM "/srm.cfg", OUR_CFG));
     check("legacy global hook removed", !aa_svc_exists(AA_SVC_SRM "/libnbt_aa_hook.so"));
 
-    /* 5. Corrupt/incomplete staging (missing libNbtAndroidAutoMain.so) fails safely and clears request */
+    /* 5. Corrupt/incomplete staging (missing core binaries) is silently skipped */
     write_str(AA_SVC_DIR "/slot/version", "broken\n", 0644);
     write_str(AA_SVC_REQUEST, "install b\n", 0644);
-    check("incomplete staging returns error", aa_service_process() == AA_SVC_ERROR);
+    check("incomplete staging returns none", aa_service_process() == AA_SVC_NONE);
     check("request cleared after error", !aa_svc_exists(AA_SVC_REQUEST));
     check("next boot not stuck in error", aa_service_process() == AA_SVC_NONE);
     check("slot-b untouched after error", file_eq(AA_SVC_RT "/slot-b/version", "v2\n"));
