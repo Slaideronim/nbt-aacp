@@ -1053,6 +1053,7 @@ struct PictureCell : bmw::Variant::Box {
 };
 // the page each row with a value is on, as its menuMask bit: Connections, Display, Sound, Interaction
 const unsigned kRowPage[kChoiceCount]={kPageBit,kPageBit<<1,kPageBit<<1,kPageBit<<2,kPageBit<<1,kPageBit,kPageBit<<1,kPageBit<<3};
+int shownSshPage;
 class Entry : public bmw::Runnable {
 public:
     BoxSlot boxSlots[kBoxCount];
@@ -1337,7 +1338,6 @@ public:
         app->updateModel(settings::kSshPageModel,"Remote Access");
         plog(up?(active?"wireless page: wifi ap active":"wireless page: wifi ap saved"):"wireless page: wifi ap not found",0);
     }
-    int shownSshPage = 0;
     void sshInfoModels() {
         app->updateModel(settings::kSshPageModel,"Remote Access");
         app->updateModel(settings::kSshPortModel,"Port: 8000");
