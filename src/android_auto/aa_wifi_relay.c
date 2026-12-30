@@ -69,11 +69,28 @@ static int remote_enabled(void)
 
 static unsigned short remote_port(void)
 {
-    char buf[512];
+    char buf[512], slot_conf[256];
     unsigned v = 8000, x;
     const char* p;
-    const int fd = open(RT_DIR "remote.conf", O_RDONLY);
-    int n;
+    int fd = -1, n;
+    /* prefer slot-specific conf (slot credentials live there) */
+    {
+        char slot[8];
+        const int sf = open(RT_DIR "slot", O_RDONLY);
+        if (sf >= 0) {
+            const int sr = (int)read(sf, slot, sizeof(slot) - 1);
+            close(sf);
+            if (sr > 0) {
+                slot[sr] = 0;
+                if (slot[0] == 'a' || slot[0] == 'b') {
+                    snprintf(slot_conf, sizeof(slot_conf), RT_DIR "slot-%c/remote.conf", slot[0]);
+                    fd = open(slot_conf, O_RDONLY);
+                }
+            }
+        }
+    }
+    if (fd < 0)
+        fd = open(RT_DIR "remote.conf", O_RDONLY);
     if (fd < 0)
         return 8000;
     n = (int)read(fd, buf, sizeof(buf) - 1);
@@ -206,7 +223,8 @@ static int pass_on(int phone, unsigned short to)
         return -1;
     }
     if (pthread_create(&t2, &attr, to_phone, r)) {
-        /* to_car thread is running; signal it to stop and it will clean up */
+        /* to_car is running alone; fix thread count so leave() frees correctly */
+        r->threads = 1;
         r->over = 1;
         shutdown(car, SHUT_RDWR);
         aa_relay_lwip_shutdown(phone);
@@ -266,7 +284,6 @@ int aa_relay_start(void)
     if (g_started)
         return 0;
     g_stop = 0;
-    g_count = 0;
     g_listen_fd = -1;
 
     /* SIGPIPE from a closed socket must not kill the process */
@@ -287,5 +304,18 @@ void aa_relay_stop(void)
     if (g_listen_fd >= 0)
         aa_relay_lwip_shutdown(g_listen_fd);
     pthread_join(g_thread, 0);
+
+    /* wait for any straggler workers beyond relay_main's bounded wait */
+    {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 2;
+        pthread_mutex_lock(&g_mx);
+        while (g_count > 0)
+            if (pthread_cond_timedwait(&g_cv, &g_mx, &ts))
+                break;
+        g_count = 0;
+        pthread_mutex_unlock(&g_mx);
+    }
     g_started = 0;
 }

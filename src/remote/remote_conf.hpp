@@ -13,7 +13,7 @@ struct Conf {
     double fps, maxFps;
     unsigned statsMs;
     bool fast;
-    Conf() : bind("0.0.0.0"), user("admin"), password("admin"), language("en-US"), stream("idrive"), port(8000), fps(1), maxFps(30), statsMs(1000), fast(false) {}
+    Conf() : bind("0.0.0.0"), user(), password(), language("en-US"), stream("idrive"), port(8000), fps(1), maxFps(30), statsMs(1000), fast(false) {}
 };
 
 inline bool number(const std::string& v, double lo, double hi, double* out) {

@@ -2389,6 +2389,11 @@ int main(int argc, char** argv) {
 #endif
         else return usage();
     }
+    {
+        const char s = settings::slotSelected();
+        const Str slotConf = settings::g_top + Str(RT_DIR "/slot-") + s + "/remote.conf";
+        if (s && access(slotConf.c_str(), R_OK) == 0) g_confPath = slotConf;
+    }
     if (readFile(g_confPath, &text)) err = conf::parse(text, &g_conf);
     if (err.empty() && !port.empty()) err = conf::set(&g_conf, "port", port);
     if (!err.empty()) { say("%s: %s", g_confPath.c_str(), err.c_str()); return 1; }
@@ -2415,8 +2420,8 @@ int main(int argc, char** argv) {
     if (pthread_create(&t, NULL, shotThread, NULL) != 0) return 1;
 #endif
     say("web: http://%s:%u/ (user %s), the picture at /stream/%s, %g a second, files in %s", g_conf.bind.c_str(), g_conf.port,
-        g_conf.user.c_str(), g_conf.stream.c_str(), g_conf.fps, g_root.c_str());
-    if (g_conf.user == "admin" && g_conf.password == "admin") say("web: the password is still the default one");
+        g_conf.user.empty() ? "(none)" : g_conf.user.c_str(), g_conf.stream.c_str(), g_conf.fps, g_root.c_str());
+    if (g_conf.user.empty() || g_conf.password.empty()) say("web: no credentials configured; HTTP auth will reject all requests");
 
     // started over ssh without nohup: the connection is our input; when it ends (Ctrl+C there, the window closed) so do we
     struct stat in;
