@@ -73,21 +73,40 @@ static unsigned short remote_port(void)
     unsigned v = 8000, x;
     const char* p;
     int fd = -1, n;
-    /* prefer slot-specific conf (slot credentials live there) */
+    char slot_ch = 0;
+    /* prefer the running slot (loader writes /fs/ram3/nbt-aa-slot-info at boot) */
     {
-        char slot[8];
-        const int sf = open(RT_DIR "slot", O_RDONLY);
-        if (sf >= 0) {
-            const int sr = (int)read(sf, slot, sizeof(slot) - 1);
-            close(sf);
-            if (sr > 0) {
-                slot[sr] = 0;
-                if (slot[0] == 'a' || slot[0] == 'b') {
-                    snprintf(slot_conf, sizeof(slot_conf), RT_DIR "slot-%c/remote.conf", slot[0]);
-                    fd = open(slot_conf, O_RDONLY);
-                }
+        char info[64];
+        const int rf = open("/fs/ram3/nbt-aa-slot-info", O_RDONLY);
+        if (rf >= 0) {
+            const int rn = (int)read(rf, info, sizeof(info) - 1);
+            close(rf);
+            if (rn > 0) {
+                const char *r;
+                info[rn] = 0;
+                r = strstr(info, "running=");
+                if (r && (r[8] == 'a' || r[8] == 'b'))
+                    slot_ch = r[8];
             }
         }
+    }
+    /* fall back to selected slot file */
+    if (!slot_ch) {
+        char sel[8];
+        const int sf = open(RT_DIR "slot", O_RDONLY);
+        if (sf >= 0) {
+            const int sr = (int)read(sf, sel, sizeof(sel) - 1);
+            close(sf);
+            if (sr > 0) {
+                sel[sr] = 0;
+                if (sel[0] == 'a' || sel[0] == 'b')
+                    slot_ch = sel[0];
+            }
+        }
+    }
+    if (slot_ch) {
+        snprintf(slot_conf, sizeof(slot_conf), RT_DIR "slot-%c/remote.conf", slot_ch);
+        fd = open(slot_conf, O_RDONLY);
     }
     if (fd < 0)
         return 8000;
@@ -221,11 +240,7 @@ static int pass_on(int phone, unsigned short to)
         return -1;
     }
     if (pthread_create(&t2, &attr, to_phone, r)) {
-        /* to_car is running alone; fix thread count so leave() frees correctly */
-        r->threads = 1;
-        r->over = 1;
-        shutdown(car, SHUT_RDWR);
-        aa_relay_lwip_shutdown(phone);
+        leave(r);
     }
     pthread_attr_destroy(&attr);
     return 0;
