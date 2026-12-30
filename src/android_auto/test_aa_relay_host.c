@@ -197,15 +197,20 @@ int main(void)
     aa_relay_stop();
     REQUIRE(passed > 0, "relay stops without crash");
 
-    /* 3. create service flags and conf, start relay, test echo through relay */
+    /* 3. create service flags and slot-specific conf, start relay, test echo */
     {
-        char p[300];
+        char p[300], buf[64];
+        int fd;
         snprintf(p, sizeof(p), "%s%s", RT_DIR, "ssh-server");
         close(open(p, O_CREAT | O_WRONLY, 0644));
-        snprintf(p, sizeof(p), "%s%s", RT_DIR, "remote.conf");
-        int fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        /* slot file: relay reads slot-specific conf only */
+        snprintf(p, sizeof(p), "%s%s", RT_DIR, "slot");
+        fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        if (fd >= 0) { if (write(fd, "a\n", 2)) {} close(fd); }
+        mkdir(RT_DIR "slot-a", 0755);
+        snprintf(p, sizeof(p), "%s%s", RT_DIR, "slot-a/remote.conf");
+        fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
         if (fd >= 0) {
-            char buf[64];
             snprintf(buf, sizeof(buf), "port=%u\n", BACKEND_PORT);
             if (write(fd, buf, strlen(buf))) {}
             close(fd);
@@ -335,7 +340,28 @@ int main(void)
     aa_relay_stop();
     REQUIRE(g_count == 0, "final stop: relay count zero");
 
-    /* 13. repeated start/stop cycles */
+    /* 13. stop with a stalled client: relay shuts down within bounded time */
+    g_echo_stop = 0;
+    pthread_create(&echo_t, NULL, echo_server, NULL);
+    usleep(100000);
+    REQUIRE(aa_relay_start() == 0, "relay starts for stall test");
+    usleep(200000);
+    c = connect_to(RELAY_PORT);
+    REQUIRE(c >= 0, "stall client connects");
+    if (c >= 0) {
+        /* keep the connection open but don't read; stop should still finish */
+        aa_relay_stop();
+        REQUIRE(g_count == 0, "stall test: relay count zero after stop");
+        close(c);
+    } else {
+        aa_relay_stop();
+    }
+    g_echo_stop = 1;
+    if (g_echo_fd >= 0) shutdown(g_echo_fd, SHUT_RDWR);
+    pthread_join(echo_t, NULL);
+    usleep(100000);
+
+    /* 14. repeated start/stop cycles */
     {
         int ok = 1;
         for (int i = 0; i < 5; ++i) {
@@ -349,7 +375,9 @@ int main(void)
     /* cleanup */
     unlink(RT_DIR "ssh-server");
     unlink(RT_DIR "web-server");
-    unlink(RT_DIR "remote.conf");
+    unlink(RT_DIR "slot-a/remote.conf");
+    rmdir(RT_DIR "slot-a");
+    unlink(RT_DIR "slot");
     rmdir(RT_DIR);
 
     if (failed == 0) { printf("ALL PASSED (%d checks)\n", passed); return 0; }

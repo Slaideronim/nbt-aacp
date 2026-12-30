@@ -90,8 +90,6 @@ static unsigned short remote_port(void)
         }
     }
     if (fd < 0)
-        fd = open(RT_DIR "remote.conf", O_RDONLY);
-    if (fd < 0)
         return 8000;
     n = (int)read(fd, buf, sizeof(buf) - 1);
     close(fd);
@@ -283,10 +281,15 @@ int aa_relay_start(void)
 {
     if (g_started)
         return 0;
+    pthread_mutex_lock(&g_mx);
+    if (g_count > 0) {
+        pthread_mutex_unlock(&g_mx);
+        return -1;
+    }
+    pthread_mutex_unlock(&g_mx);
     g_stop = 0;
     g_listen_fd = -1;
 
-    /* SIGPIPE from a closed socket must not kill the process */
     signal(SIGPIPE, SIG_IGN);
 
     if (pthread_create(&g_thread, 0, relay_main, 0) != 0)
@@ -314,7 +317,6 @@ void aa_relay_stop(void)
         while (g_count > 0)
             if (pthread_cond_timedwait(&g_cv, &g_mx, &ts))
                 break;
-        g_count = 0;
         pthread_mutex_unlock(&g_mx);
     }
     g_started = 0;
