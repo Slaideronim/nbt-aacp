@@ -84,6 +84,8 @@ static void logt(const char* format, ...)
     va_end(a);
 }
 
+static char g_wifi_diag[80];   /* "wifi_local=...\n..." appended by report() when set */
+
 /* ---- child processes ------------------------------------------------------------------------------------------- */
 
 typedef struct {
@@ -267,8 +269,8 @@ static char g_last_state[32];
 
 static void report(const char* state, unsigned session)
 {
-    static char last[128];
-    char text[128];
+    static char last[256];
+    char text[256];
     struct statvfs ram;
     FILE* f;
     if (statvfs(".", &ram) || ram.f_bavail < ram.f_blocks / 2) {   /* first: on a full disk the state could not be written */
@@ -284,8 +286,13 @@ static void report(const char* state, unsigned session)
         fclose(f);
         rename("status.tmp", "status.txt");
     }
-    snprintf(text, sizeof(text), "state=%s\nphone=%d\nsession=%u\nreboot=%d\nkind=%s\n", state, g_phone_present, session,
-             g_reboot, g_phone_kind == 2 ? "carplay" : g_phone_kind == 1 ? "android" : "none");
+    {
+        int len = snprintf(text, sizeof(text), "state=%s\nphone=%d\nsession=%u\nreboot=%d\nkind=%s\n",
+                 state, g_phone_present, session,
+                 g_reboot, g_phone_kind == 2 ? "carplay" : g_phone_kind == 1 ? "android" : "none");
+        if (g_wifi_diag[0] && len > 0 && len < (int)sizeof(text) - 1)
+            snprintf(text + len, sizeof(text) - len, "%s", g_wifi_diag);
+    }
     /* the same again: only its time, so /fs/ram3 stays unchanged (nbt_knob reads the directory again at each change) */
     if ((strcmp(text, last) || utime(HMI_STATE_FILE, 0)) && (f = fopen(HMI_STATE_FILE ".tmp", "w")) != 0) {
         fputs(text, f);
@@ -1233,6 +1240,12 @@ static void btlink_up(void)
     g_link_next = ms() + 10000;
 }
 
+static void wifi_diag_update(void)
+{
+    snprintf(g_wifi_diag, sizeof(g_wifi_diag), "wifi_local=%d\nwifi_stick=%d\nwifi_off=%d\nbtlink=%d\n",
+             g_local_wifi, g_stick_present, wireless_off(), alive(&g_btlink));
+}
+
 /* Wireless stops: nbt_btlink ends, before the gate. It closes the phones' links and what is still on its way (a connect
  * answered later would make /dev/IAP1 with no gate in front of it). btlink_up() starts it again, passive. */
 static void btlink_passive(void)
@@ -1837,10 +1850,13 @@ int main(int argc, char** argv)
             printf("[native] nbt_decoder not ready after its start: again with the first session\n");
     }
 
+    wifi_diag_update();
+
     /* ---- one Android Auto session per loop pass ---- */
     while (!stopping && alive(&lease)) {
         const int held = alive(&carplay);   /* started while iDrive booted, waiting for CARPLAY_HOLD: that iPhone */
         btlink_up();
+        wifi_diag_update();
         /* Optional HMI gate (file gate.mode in the runtime directory): the phone is only touched after the Android Auto
          * page in the HMI was opened, which creates /fs/ram3/nbt-aa-request (see src/idrive/aa_entry_plugin.cpp). */
         if (gate && access(HMI_REQUEST_FILE, F_OK)) {

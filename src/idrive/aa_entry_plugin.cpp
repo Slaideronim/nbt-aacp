@@ -453,15 +453,26 @@ static unsigned statusText(const char* buf, bool* running) {
 }
 // reads native_service's public status; returns the text to show, *running = Android Auto session active
 int g_phoneKind=0;   // native_service's kind=: 0 unknown, 1 Android, 2 CarPlay
+struct WifiDiag { int local; int stick; int off; int btlink; bool valid; };
+static WifiDiag g_wifiDiag;
 unsigned readStatus(bool* running) {
     *running=false;
     g_phoneKind=0;
+    g_wifiDiag.valid=false;
     struct stat st;
     if(stat(kState,&st)!=0||time(0)-st.st_mtime>8) return kTxtServiceDown;   // rewritten every 2 s while alive
-    char buf[160]; int fd=open(kState,O_RDONLY); if(fd<0) return kTxtServiceDown;
+    char buf[320]; int fd=open(kState,O_RDONLY); if(fd<0) return kTxtServiceDown;
     ssize_t n=read(fd,buf,sizeof(buf)-1); close(fd); if(n<=0) return kTxtServiceDown; buf[n]=0;
     const unsigned text=statusText(buf,running);
     g_phoneKind=strstr(buf,"kind=carplay")?2:strstr(buf,"kind=android")?1:0;
+    const char* wl=strstr(buf,"wifi_local=");
+    if(wl){
+        g_wifiDiag.local=wl[11]-'0';
+        const char* ws=strstr(buf,"wifi_stick="); g_wifiDiag.stick=ws?ws[11]-'0':0;
+        const char* wo=strstr(buf,"wifi_off="); g_wifiDiag.off=wo?wo[9]-'0':0;
+        const char* bl=strstr(buf,"btlink="); g_wifiDiag.btlink=bl?bl[7]-'0':0;
+        g_wifiDiag.valid=true;
+    }
     // 2026-11-24: a setting change started nbt_decoder again, its picture comes back only after a reboot ("Restart
     // system" below on the same page)
     return strstr(buf,"reboot=1")?kTxtReboot:text;
@@ -1306,7 +1317,7 @@ public:
         shownBt=h;
         plog("wireless devices: rows",n);
     }
-    // Wireless page (71): Wi-Fi adapter, SSID, password and IP address labels
+    // Wireless page (71): Wi-Fi adapter, SSID, password and IP address labels, with diagnostics
     void wifiInfoModels(bool force) {
         char adapter[64], ssid[64], password[128];
         bool active=false;
@@ -1316,27 +1327,46 @@ public:
         for(const char* s=ssid;*s;++s)h=(h^(unsigned char)*s)*16777619u;
         h=(h^(up?1u:2u))*16777619u;
         h=(h^(active?3u:4u))*16777619u;
+        if(g_wifiDiag.valid){h=(h^(unsigned)g_wifiDiag.stick)*16777619u;h=(h^(unsigned)g_wifiDiag.off)*16777619u;
+            h=(h^(unsigned)g_wifiDiag.local)*16777619u;h=(h^(unsigned)g_wifiDiag.btlink)*16777619u;}
         if(!force&&h==shownWifiHash)return;
         shownWifiHash=h;
-        char adapterLine[80], ssidLine[80], passwordLine[160], ipLine[48];
-        const char* tag=active?" (active)":" (saved)";
-        if(!up) {
-            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: (not found)");
-            snprintf(ssidLine,sizeof(ssidLine),"Network name: (not connected)");
-            snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: (not connected)");
-            snprintf(ipLine,sizeof(ipLine),"IP address: (not connected)");
-        } else {
-            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s%s",adapter[0]?adapter:"connected",tag);
+        char adapterLine[120], ssidLine[80], passwordLine[160], ipLine[120];
+        if(active) {
+            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s (active)",adapter[0]?adapter:"connected");
             snprintf(ssidLine,sizeof(ssidLine),"Network name: %s",ssid);
             snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: %s",password);
-            snprintf(ipLine,sizeof(ipLine),active?"IP address: 192.168.105.1":"IP address: (not active)");
+            snprintf(ipLine,sizeof(ipLine),"IP address: 192.168.105.1");
+        } else if(g_wifiDiag.valid) {
+            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s",
+                     g_wifiDiag.stick?"USB detected, AP not started":"not detected");
+            if(up){snprintf(ssidLine,sizeof(ssidLine),"Network name: %s",ssid);
+                snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: %s",password);
+            }else{snprintf(ssidLine,sizeof(ssidLine),"Network name: -");
+                snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: -");}
+            if(!g_wifiDiag.local) snprintf(ipLine,sizeof(ipLine),"Status: wireless mode off");
+            else if(g_wifiDiag.off) snprintf(ipLine,sizeof(ipLine),"Status: no phone ticked for wireless");
+            else if(!g_wifiDiag.btlink) snprintf(ipLine,sizeof(ipLine),"Status: btlink not running");
+            else snprintf(ipLine,sizeof(ipLine),"Status: waiting (stick=%d off=%d)",g_wifiDiag.stick,g_wifiDiag.off);
+        } else if(!up) {
+            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: (not found)");
+            snprintf(ssidLine,sizeof(ssidLine),"Network name: -");
+            snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: -");
+            snprintf(ipLine,sizeof(ipLine),"IP address: -");
+        } else {
+            snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s (saved)",adapter[0]?adapter:"connected");
+            snprintf(ssidLine,sizeof(ssidLine),"Network name: %s",ssid);
+            snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: %s",password);
+            snprintf(ipLine,sizeof(ipLine),"IP address: (not active)");
         }
         app->updateModel(settings::kWifiAdapterModel,adapterLine);
         app->updateModel(settings::kWifiSsidModel,ssidLine);
         app->updateModel(settings::kWifiPasswordModel,passwordLine);
         app->updateModel(settings::kWifiIpModel,ipLine);
         app->updateModel(settings::kSshPageModel,"Remote Access");
-        plog(up?(active?"wireless page: wifi ap active":"wireless page: wifi ap saved"):"wireless page: wifi ap not found",0);
+        plog(active?"wireless page: wifi ap active":g_wifiDiag.valid?
+             (g_wifiDiag.stick?"wireless page: stick detected, ap not started":"wireless page: no stick"):
+             (up?"wireless page: wifi ap saved":"wireless page: wifi ap not found"),0);
     }
     void sshInfoModels() {
         app->updateModel(settings::kSshPageModel,"Remote Access");
