@@ -85,7 +85,7 @@ cksum() {
     command cksum "$@"
   fi
 }
-pidin() { echo 'pidin-unavailable'; }
+pidin() { if [[ -f "$_SD/pidin_output" ]]; then cat "$_SD/pidin_output"; else echo 'pidin-unavailable'; fi; }
 HLP
 }
 
@@ -342,20 +342,19 @@ rc=0; out=$(run_install 2>&1) || rc=$?
 check "$((rc!=0))" "fails on SSH error during readback"
 
 echo "Test 22: SSH failure before publication (on mv to final)"
-reset; MOCK_FAIL_PATTERN="mv.*\.wifi-.*NbtAndroidAutoUpdate"
+reset; MOCK_FAIL_PATTERN="mv.*request\.tmp.*request.*test ! -e"
 rc=0; out=$(run_install 2>&1) || rc=$?
 check "$((rc!=0))" "fails before publication"
 t22_exists=0; [[ -d "$QR$UP" ]] && t22_exists=1
 check "$((t22_exists==0))" "NbtAndroidAutoUpdate not created"
 
-echo "Test 23: SSH failure after publication (on post-verify)"
-reset
-# Let publication succeed but fail on the post-publish cat of request
-MOCK_FAIL_AFTER=200
+echo "Test 23: SSH failure on post-publish readback"
+reset; MOCK_FAIL_PATTERN="cat.*NbtAndroidAutoUpdate/request"
 rc=0; out=$(run_install 2>&1) || rc=$?
-# After 200+ calls we're definitely past publication; install may succeed or fail
-# depending on exact call count — the key test is that install handles it
-check "1" "SSH failure after many calls handled without crash"
+check "$((rc!=0))" "nonzero exit on post-publish failure"
+t23_req=0; [[ -f "$QR$UP/request" ]] && t23_req=1
+check "$t23_req" "pending request preserved"
+check "$(echo "$out" | grep -ci 'do not reboot\|do NOT reboot\|status\.sh')" "warns not to reboot"
 
 # --- verify.sh tests ---
 
@@ -474,6 +473,55 @@ touch "$QR$PP/slot-b/proven"
 rc=0; out=$(run_status 2>&1) || rc=$?
 check "$(echo "$out" | grep -c 'running Slot B')" "detects running=b"
 check "$(echo "$out" | grep -c 'proven')" "mentions proven"
+
+# --- Regression tests ---
+
+echo "Regression R1: 38 unrelated files in staging must not be VALID"
+reset
+mkdir -p "$QR$UP/slot"
+command printf 'install b\n' > "$QR$UP/request"
+while IFS=$'\t' read -r mode name; do
+  echo "WRONG_CONTENT_$RANDOM" > "$QR$UP/slot/$name"
+done <<< "$FILES_TSV"
+echo "$B_VER" > "$QR$UP/slot/version"
+rc=0; out=$(run_status 2>&1) || rc=$?
+check "$((rc!=0))" "nonzero exit"
+r1_valid=0; echo "$out" | grep -q 'pending-update: VALID' && r1_valid=1
+check "$((r1_valid==0))" "not VALID"
+check "$(echo "$out" | grep -c 'checksum mismatch\|ERROR')" "reports errors"
+
+echo "Regression R2: nbt_btlink replaced must report checksum mismatch"
+reset
+mkdir -p "$QR$UP/slot"
+command printf 'install b\n' > "$QR$UP/request"
+while IFS=$'\t' read -r mode name; do
+  cp "$PKG/slot/$name" "$QR$UP/slot/$name"
+done <<< "$FILES_TSV"
+echo "$B_VER" > "$QR$UP/slot/version"
+echo "REPLACED_BINARY" > "$QR$UP/slot/nbt_btlink"
+rc=0; out=$(run_status 2>&1) || rc=$?
+check "$((rc!=0))" "nonzero exit"
+r2_valid=0; echo "$out" | grep -q 'pending-update: VALID' && r2_valid=1
+check "$((r2_valid==0))" "not VALID"
+check "$(echo "$out" | grep -c 'checksum mismatch.*nbt_btlink\|mismatch.*nbt_btlink')" "reports nbt_btlink mismatch"
+
+echo "Regression R3: verify.sh native_service not running after boot"
+reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
+sd=$(setup_state)
+printf 'pid tid name\n 1   1 procnto\n 2   1 boot.sh\n 3   1 dropbear\n' > "$sd/pidin_output"
+rc=0; out=$(PATH="$TR/bin:$ORIG_PATH" MOCK_STATE_DIR="$sd" NBT_SSH_USER=admin \
+  bash -c 'cd "$1" && bash verify.sh' _ "$PKG" 2>&1) || rc=$?
+check "$((rc!=0))" "fails when native_service absent"
+check "$(echo "$out" | grep -c 'native_service.*not running\|native_service.*NOT FOUND')" "reports native_service missing"
+
+echo "Regression R4: verify.sh native_service running succeeds"
+reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
+sd=$(setup_state)
+printf 'pid tid name\n 1   1 procnto\n 2   1 native_service\n 3   1 boot.sh\n' > "$sd/pidin_output"
+rc=0; out=$(PATH="$TR/bin:$ORIG_PATH" MOCK_STATE_DIR="$sd" NBT_SSH_USER=admin \
+  bash -c 'cd "$1" && bash verify.sh' _ "$PKG" 2>&1) || rc=$?
+check "$((rc==0))" "succeeds when native_service running"
+check "$(echo "$out" | grep -c 'SLOT B PROVEN: yes')" "reports proven"
 
 echo ""
 echo "==============================="

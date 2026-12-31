@@ -194,16 +194,26 @@ echo "Permissions: $perm_ok OK, $perm_bad bad"
 echo ''
 echo '=== Essential Processes ==='
 proc_section=$(field 10)
+native_running=1
 if [[ $proc_section == pidin-unavailable ]]; then
   echo "  (pidin not available, process check skipped)"
 else
-  for proc in native_service boot.sh dropbear; do
-    if echo "$proc_section" | grep -q "$proc"; then
-      echo "  $proc: running"
-    else
-      echo "  $proc: NOT FOUND (may be normal if just rebooted)"
-    fi
-  done
+  if echo "$proc_section" | grep -q native_service; then
+    echo "  native_service: running"
+  else
+    echo "  native_service: NOT FOUND"
+    native_running=0
+  fi
+  if echo "$proc_section" | grep -q boot.sh; then
+    echo "  boot.sh: running"
+  else
+    echo "  boot.sh: not running (normal after startup completes)"
+  fi
+  if echo "$proc_section" | grep -q dropbear; then
+    echo "  dropbear: running"
+  else
+    echo "  dropbear: not running (optional depending on SSH settings)"
+  fi
 fi
 
 echo ''
@@ -220,6 +230,12 @@ fi
 
 echo "SLOT B RUNNING: yes"
 echo "$verified/38 VERIFIED"
+
+if (( native_running == 0 )); then
+  echo 'STOP: native_service not running after boot.'
+  echo 'Wait 2+ minutes after boot and re-run verify.sh.'
+  exit 1
+fi
 
 if [[ $proven == proven ]]; then
   echo 'SLOT B PROVEN: yes'
