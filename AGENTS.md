@@ -90,8 +90,20 @@ readelf -d programs/libNbtAndroidAutoMain.so | grep NEEDED
 - `+DIRTY` version: ensure clean `git status` and remote branch contains HEAD
 - `--jobs 1` required: parallel compilation races under QEMU
 
-## Emergency
+## Emergency disable
 
-- USB root file `disable_aacp.txt` (any content) prevents boot.sh from starting
-- Slot B marked unproven reverts to slot A after reboot within 2 minutes
-- OEM slot A is never modified
+Place a file named `disable_aacp.txt` (any content) at the root of a FAT32 USB stick.
+The **loader** (`src/idrive/aa_loader.c`) checks `/fs/usb0/disable_aacp.txt` and `/fs/usb1/disable_aacp.txt`
+at plugin load time. When found, it loads nothing — boot.sh never starts, no AACP services run,
+all OEM functions continue. Remove the stick and reboot to re-enable.
+
+SSH access is **not available** while AACP is disabled (dropbear is started by boot.sh).
+To disable without a USB stick: `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/disabled` via SSH
+while AACP is still running.
+
+## Slot safety
+
+- A newly installed slot starts as `unproven`. If the plugin crashes within 2 minutes, the next
+  boot tries the other slot. This is a crash guard, not an automatic rollback: a slot that runs
+  for 2 minutes without crashing is marked proven and stays selected.
+- OEM slot A (v174) is never modified by this branch; only slot B is written.

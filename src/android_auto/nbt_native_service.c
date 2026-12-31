@@ -2152,10 +2152,23 @@ int main(int argc, char** argv)
          * (> 10 s), a good session (>= 60 s) or a manual reconnect starts the count again. */
         if (attempts > 0) {
             if (resets >= AA_TRIES) {
+                int b2, d2;
                 printf("[native] Android Auto: %d consecutive failed attempts, the phone is left alone "
                        "until it is unplugged\n", resets);
                 report("replug_required", session);
-                sleep(2);
+                while (!stopping) {
+                    if (access(RECONNECT_FILE, F_OK) == 0) {
+                        unlink(RECONNECT_FILE);
+                        printf("[native] manual reconnect: %d failed attempts reset\n", resets);
+                        resets = 0;
+                        attempts = 0;
+                        break;
+                    }
+                    sleep(2);
+                    b2 = -1; d2 = -1;
+                    if (!find_phone(&b2, &d2))
+                        break;
+                }
                 continue;
             }
             ++resets;
@@ -2327,6 +2340,8 @@ int main(int argc, char** argv)
 
         /* step 5: tear the chain down (video window first, so iDrive is visible again) */
         report("draining", session);
+        if (!alive(&capture) && WIFSIGNALED(capture.status))
+            printf("[native] session %u: capture killed by signal %d\n", session, WTERMSIG(capture.status));
         end(&hwv);
         if (center)
             hmi_visible();

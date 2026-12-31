@@ -1223,7 +1223,7 @@ public:
             app->setProperty(kListenButton,kPropEnabled,en?*yes:*no);
             shownListenEnabled=en;
         }
-        {const int rc=running&&g_phoneKind==1?1:0;
+        {const int rc=g_phoneKind==1&&(running||shownText==kTxtReplug)?1:0;
         if(rc!=shownReconnect){
             static bmw::Parcel* yes=new bmw::Parcel(true);
             static bmw::Parcel* no=new bmw::Parcel(false);
@@ -1808,10 +1808,11 @@ public:
     }
     static bool reconnectAction(void* self,const bmw::Parcel&) {
         Entry* e=static_cast<Entry*>(self);
-        readStatus(&e->running);
-        if(e->running&&g_phoneKind==1){
+        const unsigned text=readStatus(&e->running);
+        if(g_phoneKind==1&&(e->running||text==kTxtReplug)){
             touch(kReconnectFile);
-            plog("reconnect Android Auto: requested by the driver",0);
+            plog(e->running?"reconnect Android Auto: requested by the driver"
+                           :"reconnect Android Auto: retry after replug_required",0);
         }else plog("reconnect: ignored, no Android Auto session",0);
         return true;
     }
