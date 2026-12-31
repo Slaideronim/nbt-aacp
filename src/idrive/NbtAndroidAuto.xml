@@ -136,6 +136,8 @@
       <hmiAction id="4482" target="79"/>
       <!-- Reconnect Android Auto: ends the session and connects the phone again (Connections page) -->
       <raAction id="4490"/>
+      <!-- "Open session automatically" (Interaction): auto-open-off in the package -->
+      <raAction id="4494"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -282,6 +284,8 @@
       <raDataModel id="6081"/>
       <!-- Reconnect Android Auto button (Connections page, free text from the plugin) -->
       <raDataModel id="6082"/>
+      <!-- "Open session automatically" -->
+      <raBoolModel id="4496"/>
       <raBoolModel id="3302"/>
       <raBoolModel id="3305"/>
       <raBoolModel id="789"/>
@@ -495,6 +499,8 @@
           <button id="991" action="992" model="6055" text="Forward controller buttons when a session is running"/>
           <!-- bmw-app: menu / fav8 / none (none: BACK), nbt_knob at each push of the car's icon -->
           <list id="4160" model="4161" action="4162"/>
+          <!-- auto-open the phone's screen when a session establishes (default on; off: auto-open-off in the package) -->
+          <checkbox id="4492" action="4494" model="4496" text="Open session automatically"/>
         </components>
       </hmiState>
       <!-- the forwarded buttons: a list, each row its own tick (settings.hpp kForwards: media-to-phone, tel-to-carplay, nav-to-phone, push-long-home; nbt_knob) -->

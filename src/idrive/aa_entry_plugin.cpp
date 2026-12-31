@@ -2333,6 +2333,9 @@ void TargetPoll::run() {
             if(!g_pdcActive&&unlink(kHidden)==0)plog("show request: page still focused, picture shown again",0);
             else plog("show request: already on screen",0);
         }
+        else if(!strncmp(showWhy,"session",7)&&settings::flagSet(settings::kFlagAutoOpenOff)){
+            plog("show request (session start): automatic open is off, not shown",0);
+        }
         else{
             e->showAnyway=!running;
             e->showHold(running?"show request":"show request from the driver (long BACK), no session: the status page");
