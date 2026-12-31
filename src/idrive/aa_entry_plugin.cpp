@@ -401,10 +401,12 @@ void* provenThread(void*) {
         return 0;
     }
     {static const char* const need[]={"native_service","oneplus_native","boot.sh",
-        "nbt_knob","nbt_hwvideo","decode_runner","accessory_window","fifo_http"};
+        "nbt_knob","nbt_hwvideo","nbt_cluster","decode_runner","accessory_window","fifo_http",
+        "nbt_decoder","nbt_carplay","nbt_wifi","nbt_btlink"};
     for(unsigned i=0;i<sizeof need/sizeof need[0];++i){
         char c[160];slotPath(need[i],c,sizeof(c));
-        if(access(c,F_OK)!=0){plog("slot not proven: missing binary",0);noticeSet(0,0);return 0;}
+        struct stat st;
+        if(stat(c,&st)!=0||st.st_size==0){plog("slot not proven: missing or empty binary",0);noticeSet(0,0);return 0;}
     }}
     {char pidbuf[16]={};int sfd=open("/fs/ram3/nbt-aa-native/service.lock",O_RDONLY);
     if(sfd>=0){read(sfd,pidbuf,sizeof(pidbuf)-1);close(sfd);}

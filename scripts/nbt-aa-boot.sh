@@ -19,9 +19,13 @@ V=`sed 1q $S/version 2>/dev/null`
 echo "version ${V:-unknown} (${S##*/})"
 # first (2026-12-06): disabled starts nothing, not even the shim's link for natp below
 if test -e $P/disabled; then echo 'disabled'; exit 0; fi
-# Guard: core binaries must be present in the slot directory; an incomplete extraction must not start
-for f in native_service oneplus_native nbt_knob nbt_hwvideo decode_runner accessory_window fifo_http; do
+# Guard: core binaries must be present in the slot directory; an incomplete extraction must not start.
+# The installer guard (aa_service.h) checks all 22 slot executables at staging time; this checks the
+# subset the boot script copies or starts directly. nbt_cluster added after it was among the 5 files
+# missing on the car (2026-12-30).
+for f in native_service oneplus_native nbt_knob nbt_hwvideo nbt_cluster decode_runner accessory_window fifo_http nbt_decoder nbt_carplay; do
   if ! test -f $S/$f; then echo "INCOMPLETE SLOT: missing $f in $S"; exit 1; fi
+  if ! test -s $S/$f; then echo "INCOMPLETE SLOT: empty $f in $S"; exit 1; fi
 done
 # CarPlay calls in the car's call audio (docs/CARPLAY.md): at every boot the shim is linked as natp's liba2i_client.so
 # (process manager link, memory only) before the starter launches natp, which waits for the HMI. Guard: a2i-shim.trying

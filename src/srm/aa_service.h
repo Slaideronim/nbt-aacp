@@ -300,22 +300,34 @@ static int aa_svc_write_text(const char *path, const char *text)
     return 0;
 }
 
-/* every file the boot script copies in its core loop, plus the main library and the script itself:
- * a slot missing any of these is broken and must not replace a working one */
+/* every executable and library the slot needs: a USB extraction cut short by a reboot must not
+ * replace a working slot. The five files missing on the car (2026-12-30: nbt_remote, nbt_knob,
+ * nbt_cluster, nbt_hwvideo, decode_runner) were not caught because only 9 files were checked.
+ * Now: all slot executables, libraries, the boot script and the main HMI library. Non-zero size
+ * guards against truncated files. Resources (XML, zip, pem, font) are not checked here: a
+ * missing resource degrades a feature, a missing binary breaks the slot. */
 static int aa_svc_staging_complete(void)
 {
     static const char *const need[] = {
         "libNbtAndroidAutoMain.so", "boot.sh",
         "native_service", "oneplus_native",
-        "nbt_knob", "nbt_hwvideo", "decode_runner",
-        "accessory_window", "fifo_http", 0
+        "nbt_knob", "nbt_hwvideo", "nbt_cluster", "decode_runner",
+        "accessory_window", "fifo_http",
+        "nbt_decoder", "nbt_carplay",
+        "nbt_wifi", "nbt_btlink", "nbt_iapgate",
+        "nbt_remote", "nbt_keygen", "nbt_reset",
+        "dropbear", "sftp-server",
+        "nbt_hmi_peek",
+        "libnbt_a2i_shim.so",
+        0
     };
     char path[512];
     const char *const *f;
+    struct stat st;
     for (f = need; *f; ++f) {
         if (snprintf(path, sizeof(path), "%s/slot/%s", AA_SVC_DIR, *f) >= (int)sizeof(path))
             return 0;
-        if (!aa_svc_exists(path))
+        if (stat(path, &st) != 0 || st.st_size == 0)
             return 0;
     }
     return 1;
