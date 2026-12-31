@@ -773,6 +773,19 @@ static int carplay_retry_s(int failures)
     return s > 30 ? 30 : s;
 }
 
+/* Android Auto wired: the same idea as CarPlay above. At most 5 consecutive failed attempts with increasing delays
+ * (2, 4, 8, 15, 30 s) before "replug_required". A real unplug (> 10 s), a good session (>= 60 s), a manual reconnect
+ * (RECONNECT_FILE) or a new intentional connection gives all 5 tries again. Each failed attempt resets the phone's USB
+ * port (the software version of pulling the cable). After 5: stop, leave iDrive accessible, never reboot the NBT. */
+#define AA_TRIES 5
+static int aa_retry_s(int failures)
+{
+    /* 2, 4, 8, 15, 30 */
+    static const int delays[] = {2, 4, 8, 15, 30};
+    const int i = failures > 0 ? failures - 1 : 0;
+    return delays[i < 5 ? i : 4];
+}
+
 /* USB reset of the phone through oneplus_native --reset (see oneplus_aoa.c); log of the last one in reset.log */
 static void reset_phone(int bus, int device, int type, int n)
 {
@@ -2133,19 +2146,29 @@ int main(int argc, char** argv)
             continue;
         }
         /* The last attempt failed (user 2026-11-12: after "Restart Android Auto" the phone often did not come back until
-         * it was replugged): reset its USB port, the software version of pulling the cable, and try again. "Reconnect the
-         * phone" only after 3 resets in a row; a real unplug (> 10 s) or a good session starts the count again. */
+         * it was replugged): reset its USB port, the software version of pulling the cable, and try again with increasing
+         * delay (2, 4, 8, 15, 30 s). "Reconnect the phone" after AA_TRIES (5) consecutive failures; a real unplug
+         * (> 10 s), a good session (>= 60 s) or a manual reconnect starts the count again. */
         if (attempts > 0) {
-            if (resets >= 3) {
+            if (resets >= AA_TRIES) {
+                printf("[native] Android Auto: %d consecutive failed attempts, the phone is left alone "
+                       "until it is unplugged\n", resets);
                 report("replug_required", session);
                 sleep(2);
                 continue;
             }
             ++resets;
             report("connecting", session);
-            reset_phone(bus, device, type, resets);
+            {
+                const int wait_s = aa_retry_s(resets);
+                int t;
+                printf("[native] Android Auto: failed attempt %d of %d, USB reset (bus %d device %d), "
+                       "again in %d s\n", resets, AA_TRIES, bus, device, wait_s);
+                reset_phone(bus, device, type, resets);
+                for (t = 0; t < wait_s && !stopping; ++t)
+                    sleep(1);
+            }
             attempts = 0;
-            sleep(3);
             continue;
         }
 
