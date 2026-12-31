@@ -134,6 +134,8 @@
       <raAction id="739"/>
       <!-- Wireless menu: SSH Server page (page 79) -->
       <hmiAction id="4482" target="79"/>
+      <!-- Reconnect Android Auto: ends the session and connects the phone again (Connections page) -->
+      <raAction id="4490"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -278,6 +280,8 @@
       <raDataModel id="6079"/>
       <raDataModel id="6080"/>
       <raDataModel id="6081"/>
+      <!-- Reconnect Android Auto button (Connections page, free text from the plugin) -->
+      <raDataModel id="6082"/>
       <raBoolModel id="3302"/>
       <raBoolModel id="3305"/>
       <raBoolModel id="789"/>
@@ -353,6 +357,8 @@
           <list id="4000" model="4001" action="4002"/>
           <!-- maintain-bt-on present: Always; absent: the CarPlay-only call mode; boot.sh, from the next boot -->
           <list id="4120" model="4121" action="4122"/>
+          <!-- Reconnect Android Auto: ends the session and connects the phone again; greyed out without an AA session -->
+          <button id="4486" action="4490" model="6082" text="Reconnect Android Auto"/>
         </components>
       </hmiState>
       <!-- USB: the list is filled by the plugin (one row per learned device: a tick and its name; a row's push switches usb/<id>.on) -->

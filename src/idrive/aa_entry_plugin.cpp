@@ -286,6 +286,7 @@ void webServerSync() { if(!runSlotProgram("web-server.sh","","/dev/null","/dev/n
 // slot not in use (its text model, greyed out when that slot is empty), page 53's question and its No
 const unsigned kAboutState=52, kSlotAskState=53;
 const unsigned kSlotNo=1055;
+const unsigned kReconnectAction=4490, kReconnectButton=4486;
 const unsigned kUninstallState=45, kUninstallNo=4474;
 // --- "Logging" (Developer Options, page 56, user 2026-12-07) --------------------------------------------------------------------
 // [ ] Enable persistent logging * (session-logs in the package, off by default; boot.sh reads it at the next start of
@@ -1110,6 +1111,7 @@ public:
     KeyWatch keyWatch;
     HoldSlot slots[kHoldCount];
     unsigned shownWifiHash;
+    int shownReconnect;
     Entry():app(0),stopping(false),polling(false),running(false),linesOff(0),arriving(0),behindOffMs(0),behindArrival(false),focusMask(0),visibleMask(0),menuMask(0),
             shownText(0),shownListenText(0),shownTitle(0),shownListen(-1),shownListenEnabled(-1),shownStepping(-1),window(0),holds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),
             backAdvanced(~0u,"back to the page before (BACK), a menu page has the focus"),backAbout(16,"back to the about page (BACK), there"),backDr(512,"back to the dead reckoning page (BACK), there"),showUntilMs(0),showRetryAtMs(0),showAnyway(false) {
@@ -1121,7 +1123,7 @@ public:
         for(int i=0;i<kPageCount;++i){pageSlots[i].e=this;pageSlots[i].i=i;}
         shownOverlayRow=shownForwards=-1;
         shownUsb=shownForget=shownBt=0;manageBtUses=0;
-        shownGain=-1;shownDpi=-1;
+        shownGain=-1;shownDpi=-1;shownReconnect=-1;
         for(int i=0;i<kGreyedCount;++i)shownGreyed[i]=-1;
     }
     bool holdFocused() const { return focusMask!=0; }
@@ -1166,7 +1168,7 @@ public:
             for(int i=0;i<kGreyedCount;++i)shownGreyed[i]=-1;
             shownWifiHash=0;
             for(int c=0;c<kChoiceCount;++c)if(menuMask&kRowPage[c])shownChoice[c]=shownRow[c]=-1;   // a row's list and its options: on the row's page only (no table is freed)
-            shownGain=shownDpi=-1;
+            shownGain=shownDpi=-1;shownReconnect=-1;
             if(menuMask&kOverlayPageBit)shownOverlayRow=-1;
             if(menuMask&kForwardPageBit)shownForwards=-1;
         }
@@ -1220,6 +1222,13 @@ public:
             app->setProperty(kListenButton,kPropEnabled,en?*yes:*no);
             shownListenEnabled=en;
         }
+        {const int rc=running&&g_phoneKind==1?1:0;
+        if(rc!=shownReconnect){
+            static bmw::Parcel* yes=new bmw::Parcel(true);
+            static bmw::Parcel* no=new bmw::Parcel(false);
+            app->setProperty(kReconnectButton,kPropEnabled,rc?*yes:*no);
+            shownReconnect=rc;
+        }}
         if(menuMask&512)drModels(force);
         if(menuMask&kUsbPageBit)usbRows(false,force);
         if(menuMask&kForgetPageBit)usbRows(true,force);
@@ -1793,6 +1802,15 @@ public:
             touch(kReconnectFile);
             plog("Android Auto DPI changed during an Android Auto session: reconnect requested",dpi);
         }else plog("Android Auto DPI changed: for the next Android Auto session",dpi);
+    }
+    static bool reconnectAction(void* self,const bmw::Parcel&) {
+        Entry* e=static_cast<Entry*>(self);
+        readStatus(&e->running);
+        if(e->running&&g_phoneKind==1){
+            touch(kReconnectFile);
+            plog("reconnect Android Auto: requested by the driver",0);
+        }else plog("reconnect: ignored, no Android Auto session",0);
+        return true;
     }
     // "Listen to audio": nbt_knob switches the source and starts the music
     static bool listenAction(void* self,const bmw::Parcel&) {
@@ -4626,6 +4644,8 @@ static bmw::IPluginApp* createImpl(bmw::IDispatcher& d,const char* name,const bm
     app->addHandler(kManageBtAction,onManageBt);
     bmw::ActionDelegate onRebootNo={&entry,&Entry::rebootNo};
     app->addHandler(kRebootNo,onRebootNo);
+    bmw::ActionDelegate onReconnect={&entry,&Entry::reconnectAction};
+    app->addHandler(kReconnectAction,onReconnect);
     bmw::ActionDelegate onGain={&entry,&Entry::gainAction};
     app->addHandler(kGainAction,onGain);
     bmw::ActionDelegate onGainChange={&entry,&Entry::gainChangeAction};
