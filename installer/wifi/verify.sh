@@ -9,25 +9,43 @@ USER_NAME=${NBT_SSH_USER:-admin}
 
 P=/var/opt/hmi/data/rw/NbtAndroidAutoRT
 U=/var/opt/hmi/data/rw/NbtAndroidAutoUpdate
+L=/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto
 A_VERSION='2026.12.27.174-f564d09d+CLEAN'
 [[ -s slot/version ]] || { echo 'STOP: slot/version not found in package'; exit 1; }
 B_VERSION=$(cat slot/version)
 
 sha256sum -c SHA256SUMS --quiet || { echo 'STOP: Local package integrity check failed'; exit 1; }
 
-# Single SSH command; sections delimited by ---MARK---
-# Section 0: slot-info, 1: A version, 2: B version, 3: slot file,
-# 4: pending, 5: proven, 6+: cksum lines
-cmd="cat /fs/ram3/nbt-aa-slot-info; echo '---MARK---'"
-cmd="$cmd; cat '$P/slot-a/version'; echo '---MARK---'"
-cmd="$cmd; cat '$P/slot-b/version'; echo '---MARK---'"
-cmd="$cmd; cat '$P/slot'; echo '---MARK---'"
-cmd="$cmd; test ! -e '$U' && echo 'no-pending-update' || echo 'pending-update-exists'; echo '---MARK---'"
-cmd="$cmd; test -f '$P/slot-b/proven' && echo 'proven' || echo 'not-proven'; echo '---MARK---'"
+file_count=$(wc -l < FILES.tsv)
+(( file_count == 38 )) || { echo "STOP: FILES.tsv has $file_count entries, expected 38"; exit 1; }
+unique_count=$(cut -f2 FILES.tsv | LC_ALL=C sort -u | wc -l)
+(( unique_count == 38 )) || { echo "STOP: FILES.tsv has duplicate entries ($unique_count unique of $file_count)"; exit 1; }
+
+# Delimiters: echo '' before each ---MARK--- ensures it starts on a new line
+# even when the preceding cat output has no trailing newline.
+cmd="cat /fs/ram3/nbt-aa-slot-info"
+cmd="$cmd; echo ''; echo '---MARK---'"
+cmd="$cmd; cat '$P/slot-a/version'; echo ''; echo '---MARK---'"
+cmd="$cmd; cat '$P/slot-b/version'; echo ''; echo '---MARK---'"
+cmd="$cmd; cat '$P/slot'; echo ''; echo '---MARK---'"
+cmd="$cmd; test ! -e '$U' && echo 'no-pending-update' || echo 'pending-update-exists'; echo ''; echo '---MARK---'"
+cmd="$cmd; test -f '$P/slot-b/proven' && echo 'proven' || echo 'not-proven'; echo ''; echo '---MARK---'"
+cmd="$cmd; cksum '$L/libNbtAndroidAuto.so'; echo ''; echo '---MARK---'"
+cmd="$cmd; cksum '$L/NbtAndroidAuto.manifest'; echo ''; echo '---MARK---'"
+# Section 8+: cksum of each slot file, then permissions
 while IFS=$'\t' read -r mode name; do
   [[ $name =~ ^[a-zA-Z0-9_.-]+$ && $name != . && $name != .. ]] || continue
   cmd="$cmd; cksum '$P/slot-b/$name'"
 done < FILES.tsv
+cmd="$cmd; echo ''; echo '---MARK---'"
+# Section 9: ls -l for permissions
+while IFS=$'\t' read -r mode name; do
+  [[ $name =~ ^[a-zA-Z0-9_.-]+$ && $name != . && $name != .. ]] || continue
+  cmd="$cmd; ls -l '$P/slot-b/$name' 2>/dev/null || echo 'MISSING $name'"
+done < FILES.tsv
+cmd="$cmd; echo ''; echo '---MARK---'"
+# Section 10: essential processes
+cmd="$cmd; pidin ar 2>/dev/null || echo 'pidin-unavailable'"
 
 echo "Connecting to NBT SSH: $USER_NAME@$HOST:$PORT"
 echo 'This check is read-only. No changes are made.'
@@ -39,23 +57,37 @@ out=$(ssh -p "$PORT" -o ConnectTimeout=15 -o StrictHostKeyChecking=ask \
 ok=1
 fail() { echo "FAIL: $*"; ok=0; }
 
-# Parse: extract field N (0-based) from ---MARK--- delimited output
-field() { echo "$out" | awk -v n="$1" '/^---MARK---$/{c++;next} c==n{print;exit}'; }
+# Parse: extract section N (0-based) from ---MARK--- delimited output
+# Trims blank lines from start/end of each section
+field() {
+  echo "$out" | awk -v n="$1" '
+    /^---MARK---$/ { c++; next }
+    c == n { lines[++k] = $0 }
+    END {
+      s = 1; e = k
+      while (s <= e && lines[s] == "") s++
+      while (e >= s && lines[e] == "") e--
+      for (i = s; i <= e; i++) print lines[i]
+    }'
+}
 
 running=''
 selected=''
+slot_info=$(field 0)
 while IFS= read -r line; do
   case "$line" in
     running=*) running=${line#running=} ;;
     selected=*) selected=${line#selected=} ;;
   esac
-done <<< "$(echo "$out" | awk '/^---MARK---$/{exit}{print}')"
+done <<< "$slot_info"
 
 a_ver=$(field 1)
 b_ver=$(field 2)
 slot_file=$(field 3)
 pending=$(field 4)
 proven=$(field 5)
+loader_cksum=$(field 6)
+manifest_cksum=$(field 7)
 
 echo ''
 echo "=== Slot State ==="
@@ -77,15 +109,35 @@ fi
 [[ $b_ver == "$B_VERSION" ]] || fail "Slot B version mismatch: got '$b_ver', expected '$B_VERSION'"
 [[ $pending == no-pending-update ]] || fail 'Update still pending'
 
-if [[ $proven == proven ]]; then
-  echo 'SLOT B PROVEN: ran without crash for required period.'
+echo '=== Loader and Manifest ==='
+if [[ -d verify/plugin ]]; then
+  expected_loader=$(cksum < verify/plugin/libNbtAndroidAuto.so)
+  exp_lsum=$(echo "$expected_loader" | awk '{print $1}')
+  exp_lsize=$(echo "$expected_loader" | awk '{print $2}')
+  act_lsum=$(echo "$loader_cksum" | awk '{print $1}')
+  act_lsize=$(echo "$loader_cksum" | awk '{print $2}')
+  if [[ $act_lsum == "$exp_lsum" && $act_lsize == "$exp_lsize" ]]; then
+    echo "  Loader: OK"
+  else
+    fail "Loader mismatch (expected $exp_lsum/$exp_lsize, got $act_lsum/$act_lsize)"
+  fi
+  expected_manifest=$(cksum < verify/plugin/NbtAndroidAuto.manifest)
+  exp_msum=$(echo "$expected_manifest" | awk '{print $1}')
+  exp_msize=$(echo "$expected_manifest" | awk '{print $2}')
+  act_msum=$(echo "$manifest_cksum" | awk '{print $1}')
+  act_msize=$(echo "$manifest_cksum" | awk '{print $2}')
+  if [[ $act_msum == "$exp_msum" && $act_msize == "$exp_msize" ]]; then
+    echo "  Manifest: OK"
+  else
+    fail "Manifest mismatch (expected $exp_msum/$exp_msize, got $act_msum/$act_msize)"
+  fi
 else
-  echo 'SLOT B NOT PROVEN YET: wait 2+ minutes and check again.'
+  echo "  (verify/plugin/ not present, loader/manifest check skipped)"
 fi
 
 echo ''
 echo '=== File Verification ==='
-cksum_lines=$(echo "$out" | awk '/^---MARK---$/{n++;next} n>=5')
+cksum_section=$(field 8)
 verified=0
 mismatched=0
 
@@ -94,7 +146,7 @@ while IFS=$'\t' read -r mode name; do
   expected=$(cksum < "slot/$name")
   exp_sum=$(echo "$expected" | awk '{print $1}')
   exp_size=$(echo "$expected" | awk '{print $2}')
-  actual_line=$(echo "$cksum_lines" | grep "slot-b/$name\$" || true)
+  actual_line=$(echo "$cksum_section" | grep "slot-b/$name\$" || true)
   if [[ -z $actual_line ]]; then
     fail "Missing on car: $name"
     ((++mismatched))
@@ -116,15 +168,66 @@ if (( mismatched > 0 )); then
 fi
 
 echo ''
+echo '=== Permissions ==='
+perm_section=$(field 9)
+perm_ok=0
+perm_bad=0
+while IFS=$'\t' read -r mode name; do
+  [[ $name =~ ^[a-zA-Z0-9_.-]+$ && $name != . && $name != .. ]] || continue
+  perm_line=$(echo "$perm_section" | grep "$name" | head -1 || true)
+  if [[ -z $perm_line || $perm_line == MISSING* ]]; then
+    fail "Permission check: $name missing"
+    ((++perm_bad))
+    continue
+  fi
+  actual_perm=$(echo "$perm_line" | awk '{print $1}')
+  case "$mode" in
+    700) [[ $actual_perm == -rwx------ ]] && ((++perm_ok)) || { fail "Permission: $name expected 700, got $actual_perm"; ((++perm_bad)); } ;;
+    755) [[ $actual_perm == -rwxr-xr-x ]] && ((++perm_ok)) || { fail "Permission: $name expected 755, got $actual_perm"; ((++perm_bad)); } ;;
+    644) [[ $actual_perm == -rw-r--r-- ]] && ((++perm_ok)) || { fail "Permission: $name expected 644, got $actual_perm"; ((++perm_bad)); } ;;
+    600) [[ $actual_perm == -rw------- ]] && ((++perm_ok)) || { fail "Permission: $name expected 600, got $actual_perm"; ((++perm_bad)); } ;;
+    *) ((++perm_ok)) ;;
+  esac
+done < FILES.tsv
+echo "Permissions: $perm_ok OK, $perm_bad bad"
+
+echo ''
+echo '=== Essential Processes ==='
+proc_section=$(field 10)
+if [[ $proc_section == pidin-unavailable ]]; then
+  echo "  (pidin not available, process check skipped)"
+else
+  for proc in native_service boot.sh dropbear; do
+    if echo "$proc_section" | grep -q "$proc"; then
+      echo "  $proc: running"
+    else
+      echo "  $proc: NOT FOUND (may be normal if just rebooted)"
+    fi
+  done
+fi
+
+echo ''
 echo '=== Summary ==='
-if (( ok )); then
-  echo "SLOT B RUNNING: yes"
-  [[ $proven == proven ]] && echo "SLOT B PROVEN: yes" || echo "SLOT B PROVEN: not yet"
-  echo "$verified/38 VERIFIED"
+if (( ok == 0 )); then
+  echo 'VERIFICATION FAILED: see errors above.'
+  exit 1
+fi
+
+if (( verified != 38 )); then
+  echo "STOP: only $verified/38 files verified."
+  exit 1
+fi
+
+echo "SLOT B RUNNING: yes"
+echo "$verified/38 VERIFIED"
+
+if [[ $proven == proven ]]; then
+  echo 'SLOT B PROVEN: yes'
   echo ''
   echo 'WIRELESS AA REQUIRES VEHICLE TEST'
   echo 'Test: pair phone via Bluetooth, tick Wireless, connect to BMW Wi-Fi.'
+  exit 0
 else
-  echo 'VERIFICATION FAILED: see errors above.'
-  exit 1
+  echo 'SLOT B PROVEN: not yet (wait 2+ minutes and re-run)'
+  exit 2
 fi

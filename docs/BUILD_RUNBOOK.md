@@ -123,11 +123,41 @@ All produce `UPD12345.BIN` in the target directory. The FAT32 warning on non-FAT
 Builds a ZIP for over-the-air installation via the RTL8812BU access point and Termux on Android.
 
 ```bash
-# From the build host, after a successful build and payload generation:
-python3 installer/make_wifi_package.py \
+# 1. Generate payload from the build output:
+cd /tmp/nbt-rc3-build
+VERSION="YYYY.MM.DD-$(git rev-parse --short=8 HEAD)+CLEAN"
+python3 installer/make_payload.py "$VERSION" \
   --built build/qnx-build-<timestamp> \
-  --pem-dir local/pem \
-  --output /tmp/NBT-WIFI-<version>.zip
+  --pem-dir local/pem
+
+# 2. Assemble the Wi-Fi ZIP:
+ZIPDIR=/tmp/nbt-wifi-pkg
+rm -rf "$ZIPDIR" && mkdir -p "$ZIPDIR/slot" "$ZIPDIR/verify/plugin" "$ZIPDIR/verify/rt"
+cp installer/payload/slot/* "$ZIPDIR/slot/"
+echo -n "$VERSION" > "$ZIPDIR/slot/version"
+cp installer/wifi/install.sh installer/wifi/verify.sh \
+   installer/wifi/status.sh installer/wifi/README-RU.txt "$ZIPDIR/"
+# FILES.tsv: mode<TAB>filename for all 38 slot files
+python3 -c "
+import json
+m = json.load(open('installer/payload/manifest.json'))
+with open('$ZIPDIR/FILES.tsv', 'w') as f:
+    for e in m['files']:
+        if e['source'].startswith('slot/'):
+            f.write('%s\t%s\n' % (e['mode'], e['source'][5:]))
+    f.write('644\tversion\n')
+"
+# Reference files for verify.sh loader/manifest check
+cp installer/payload/plugin/* "$ZIPDIR/verify/plugin/"
+cp -r installer/payload/rt/* "$ZIPDIR/verify/rt/" 2>/dev/null || true
+cd "$ZIPDIR" && find slot/ -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
+cd "$ZIPDIR" && python3 -c "
+import zipfile, os
+with zipfile.ZipFile('/tmp/NBT-WIFI-$VERSION.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
+    for root, dirs, files in os.walk('.'):
+        for f in sorted(files):
+            zf.write(os.path.join(root, f), os.path.join(root, f).lstrip('./'))
+"
 ```
 
 The ZIP contains: `install.sh`, `verify.sh`, `status.sh`, `README-RU.txt`, `FILES.tsv`,

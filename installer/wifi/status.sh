@@ -25,7 +25,23 @@ cmd="$cmd; echo 'Slot B:'; cat '$P/slot-b/version' 2>/dev/null || echo 'ERROR: n
 cmd="$cmd; echo '---'"
 cmd="$cmd; echo '=== Update State ==='"
 cmd="$cmd; test -L '$U' && echo 'WARNING: $U is a symlink' || true"
-cmd="$cmd; test -d '$U' && echo 'pending-update: YES' && cat '$U/request' 2>/dev/null && echo '' && echo 'queued-version:' && cat '$U/slot/version' 2>/dev/null || echo 'pending-update: NO'"
+cmd="$cmd; if test -f '$U/request'; then"
+cmd="$cmd   REQ=\$(cat '$U/request') && RSIZE=\$(ls -l '$U/request' | awk '{print \$5}');"
+cmd="$cmd   echo \"pending-request: \$REQ\";"
+cmd="$cmd   echo \"request-size: \$RSIZE\";"
+cmd="$cmd   if test -f '$U/slot/version'; then echo \"queued-version: \$(cat '$U/slot/version')\"; else echo 'queued-version: MISSING'; fi;"
+cmd="$cmd   SCOUNT=\$(ls -1 '$U/slot' 2>/dev/null | wc -l | tr -d ' ');"
+cmd="$cmd   echo \"slot-files: \$SCOUNT\";"
+cmd="$cmd   if test \"\$REQ\" = 'install b' && test \"\$RSIZE\" = '10' && test \"\$SCOUNT\" -ge 38; then"
+cmd="$cmd     echo 'pending-update: VALID';"
+cmd="$cmd   else"
+cmd="$cmd     echo 'pending-update: INVALID';"
+cmd="$cmd   fi;"
+cmd="$cmd elif test -d '$U'; then"
+cmd="$cmd   echo 'pending-update: INCOMPLETE (directory exists but no request file)';"
+cmd="$cmd else"
+cmd="$cmd   echo 'pending-update: NO';"
+cmd="$cmd fi"
 cmd="$cmd; echo '---'"
 cmd="$cmd; echo '=== Staging Directories ==='"
 cmd="$cmd; ls -1d ${U}.wifi-* 2>/dev/null || echo 'none'"
@@ -48,12 +64,20 @@ echo "$out"
 echo ''
 echo '=== Guidance ==='
 
-if echo "$out" | grep -q 'pending-update: YES'; then
-  echo 'An update is queued. If it was your install:'
+if echo "$out" | grep -q 'pending-update: VALID'; then
+  echo 'A valid update is queued. If it was your install:'
   echo '  - Reboot the car once (park, stable power).'
   echo '  - After boot, run verify.sh.'
   echo 'If you did NOT queue this update:'
   echo '  - Do NOT reboot until you understand what is queued.'
+elif echo "$out" | grep -q 'pending-update: INVALID'; then
+  echo 'STOP: Update staging is INCOMPLETE or CORRUPT.'
+  echo '  - Do NOT reboot. The request or payload is malformed.'
+  echo '  - Re-run install.sh from Slot A to fix.'
+elif echo "$out" | grep -q 'pending-update: INCOMPLETE'; then
+  echo 'STOP: Update directory exists but has NO request file.'
+  echo '  - Do NOT reboot. This is leftover from an interrupted install.'
+  echo '  - Re-run install.sh from Slot A to fix.'
 elif echo "$out" | grep -q 'running=b'; then
   echo 'Car is running Slot B.'
   if echo "$out" | grep -q 'Slot B: proven'; then

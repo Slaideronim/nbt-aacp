@@ -146,24 +146,49 @@ fi
 check_a
 
 echo '[5/5] Publish install b request'
-# QNX may lack printf and sync; echo is always available
+# Write request.tmp and verify it BEFORE publishing
 get "umask 077; \
-  test ! -e '$U' && test ! -L '$U' && \
   echo 'install b' > '$STAGE/request.tmp' && \
-  chmod 644 '$STAGE/request.tmp' && \
-  mv '$STAGE/request.tmp' '$STAGE/request' && \
+  chmod 644 '$STAGE/request.tmp'" \
+  || die 'Failed to create request file in staging'
+
+pre_req=$(get "cat '$STAGE/request.tmp'" | tr -d '\r')
+[[ $pre_req == 'install b' ]] || die "Pre-publish request verify failed: got '$pre_req'"
+pre_size=$(get "ls -l '$STAGE/request.tmp'" | awk '{print $5}')
+[[ $pre_size == 10 ]] || die "Pre-publish request size is $pre_size, expected 10"
+
+# Verify file permissions in staging
+perm_errors=0
+while IFS=$'\t' read -r mode name; do
+  [[ $name =~ ^[a-zA-Z0-9_.-]+$ && $name != . && $name != .. ]] || continue
+  actual_perm=$(get "ls -l '$STAGE/slot/$name'" | awk '{print $1}')
+  case "$mode" in
+    700) [[ $actual_perm == -rwx------ ]] || { echo "WARN: $name perm=$actual_perm expected 700"; ((++perm_errors)); } ;;
+    755) [[ $actual_perm == -rwxr-xr-x ]] || { echo "WARN: $name perm=$actual_perm expected 755"; ((++perm_errors)); } ;;
+    644) [[ $actual_perm == -rw-r--r-- ]] || { echo "WARN: $name perm=$actual_perm expected 644"; ((++perm_errors)); } ;;
+    600) [[ $actual_perm == -rw------- ]] || { echo "WARN: $name perm=$actual_perm expected 600"; ((++perm_errors)); } ;;
+  esac
+done < FILES.tsv
+(( perm_errors == 0 )) || die "$perm_errors file(s) have wrong permissions in staging"
+
+# Atomic publish: rename request.tmp to request, then move staging to final
+get "mv '$STAGE/request.tmp' '$STAGE/request' && \
   test ! -e '$U' && test ! -L '$U' && \
   mv '$STAGE' '$U'" \
   || die 'Queueing failed or uncertain; do not reboot. Run status.sh.'
 
+# Post-publication verification
 req=$(get "cat '$U/request'" | tr -d '\r')
-[[ $req == 'install b' ]] || die "Request verification failed: got '$req'"
+[[ $req == 'install b' ]] || die "Post-publish request verification failed: got '$req'"
 
 req_size=$(get "ls -l '$U/request'" | awk '{print $5}')
-[[ $req_size == 10 ]] || die "Request file size is $req_size, expected 10"
+[[ $req_size == 10 ]] || die "Post-publish request size is $req_size, expected 10"
 
 ver=$(get "cat '$U/slot/version'" | tr -d '\r')
 [[ $ver == "$B_VERSION" ]] || die "Queued version mismatch: got '$ver', expected '$B_VERSION'"
+
+slot_count=$(get "ls -1 '$U/slot'" | wc -l)
+(( slot_count >= 38 )) || die "Published staging has $slot_count files, expected 38"
 
 echo ''
 echo 'QUEUED OK: install b'
