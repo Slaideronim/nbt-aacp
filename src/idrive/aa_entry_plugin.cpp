@@ -466,7 +466,7 @@ static unsigned statusText(const char* buf, bool* running) {
 }
 // reads native_service's public status; returns the text to show, *running = Android Auto session active
 int g_phoneKind=0;   // native_service's kind=: 0 unknown, 1 Android, 2 CarPlay
-struct WifiDiag { int local; int stick; int off; int btlink; bool valid; };
+struct WifiDiag { int local; int stick; int off; int btlink; int ap; bool valid; };
 static WifiDiag g_wifiDiag;
 unsigned readStatus(bool* running) {
     *running=false;
@@ -484,6 +484,7 @@ unsigned readStatus(bool* running) {
         const char* ws=strstr(buf,"wifi_stick="); g_wifiDiag.stick=ws?ws[11]-'0':0;
         const char* wo=strstr(buf,"wifi_off="); g_wifiDiag.off=wo?wo[9]-'0':0;
         const char* bl=strstr(buf,"btlink="); g_wifiDiag.btlink=bl?bl[7]-'0':0;
+        const char* wa=strstr(buf,"wifi_ap="); g_wifiDiag.ap=wa?wa[8]-'0':0;
         g_wifiDiag.valid=true;
     }
     // 2026-11-24: a setting change started nbt_decoder again, its picture comes back only after a reboot ("Restart
@@ -1349,7 +1350,8 @@ public:
         h=(h^(up?1u:2u))*16777619u;
         h=(h^(active?3u:4u))*16777619u;
         if(g_wifiDiag.valid){h=(h^(unsigned)g_wifiDiag.stick)*16777619u;h=(h^(unsigned)g_wifiDiag.off)*16777619u;
-            h=(h^(unsigned)g_wifiDiag.local)*16777619u;h=(h^(unsigned)g_wifiDiag.btlink)*16777619u;}
+            h=(h^(unsigned)g_wifiDiag.local)*16777619u;h=(h^(unsigned)g_wifiDiag.btlink)*16777619u;
+            h=(h^(unsigned)g_wifiDiag.ap)*16777619u;}
         if(!force&&h==shownWifiHash)return;
         shownWifiHash=h;
         char adapterLine[120], ssidLine[80], passwordLine[160], ipLine[120];
@@ -1360,15 +1362,16 @@ public:
             snprintf(ipLine,sizeof(ipLine),"IP address: 192.168.105.1");
         } else if(g_wifiDiag.valid) {
             snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: %s",
-                     g_wifiDiag.stick?"USB detected, AP not started":"not detected");
-            if(up){snprintf(ssidLine,sizeof(ssidLine),"Network name: %s",ssid);
+                     g_wifiDiag.ap?"AP running":g_wifiDiag.stick?"USB detected, AP starting":"not detected");
+            if(up||g_wifiDiag.ap){snprintf(ssidLine,sizeof(ssidLine),"Network name: %s",ssid);
                 snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: %s",password);
             }else{snprintf(ssidLine,sizeof(ssidLine),"Network name: -");
                 snprintf(passwordLine,sizeof(passwordLine),"Wi-Fi password: -");}
             if(!g_wifiDiag.local) snprintf(ipLine,sizeof(ipLine),"Status: wireless mode off");
             else if(g_wifiDiag.off) snprintf(ipLine,sizeof(ipLine),"Status: no phone ticked for wireless");
             else if(!g_wifiDiag.btlink) snprintf(ipLine,sizeof(ipLine),"Status: btlink not running");
-            else snprintf(ipLine,sizeof(ipLine),"Status: waiting (stick=%d off=%d)",g_wifiDiag.stick,g_wifiDiag.off);
+            else if(g_wifiDiag.ap) snprintf(ipLine,sizeof(ipLine),"IP address: 192.168.105.1 (waiting for phone)");
+            else snprintf(ipLine,sizeof(ipLine),"Status: starting AP (stick=%d)",g_wifiDiag.stick);
         } else if(!up) {
             snprintf(adapterLine,sizeof(adapterLine),"Wi-Fi adapter: (not found)");
             snprintf(ssidLine,sizeof(ssidLine),"Network name: -");

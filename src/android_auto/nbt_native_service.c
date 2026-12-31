@@ -1255,8 +1255,9 @@ static void btlink_up(void)
 
 static void wifi_diag_update(void)
 {
-    snprintf(g_wifi_diag, sizeof(g_wifi_diag), "wifi_local=%d\nwifi_stick=%d\nwifi_off=%d\nbtlink=%d\n",
-             g_local_wifi, g_stick_present, wireless_off(), alive(&g_btlink));
+    const int ap_up = access("/fs/ram3/nbt-wifi-ap", F_OK) == 0;
+    snprintf(g_wifi_diag, sizeof(g_wifi_diag), "wifi_local=%d\nwifi_stick=%d\nwifi_off=%d\nbtlink=%d\nwifi_ap=%d\n",
+             g_local_wifi, g_stick_present, wireless_off(), alive(&g_btlink), ap_up);
 }
 
 /* Wireless stops: nbt_btlink ends, before the gate. It closes the phones' links and what is still on its way (a connect
