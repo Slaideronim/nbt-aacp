@@ -385,5 +385,152 @@ check(m.RT_DIR[1:] + '/logs/capture-last.log: street name x1' in privacy and 'na
       'zip: privacy.txt names the changed files')
 check(m.tr('privacy_done') % 6 in said, 'zip: the window says how many places')
 
+# --- P0: USB + upgrade prohibition (the root cause of failed slot B installations)
+try:
+    m.build_swip_update(manifest, 'b', False, upgrade=True, method='usb')
+    check(False, 'P0 USB+upgrade: should have raised InstallError')
+except m.InstallError as exc:
+    check('prohibited' in str(exc).lower(), 'P0 USB+upgrade: raises InstallError with "prohibited"')
+
+# --- P0: full USB SWIP contains all mandatory slot binaries
+data = m.build_swip_update(manifest, 'b', False, method='usb')
+with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+    names = [member.name for member in tar.getmembers()]
+slot_names = [n.rsplit('/', 1)[-1] for n in names if '/NbtAndroidAutoUpdate/slot/' in n]
+for binary in m.MANDATORY_SLOT_BINARIES:
+    check(binary in slot_names, 'P0 full USB: mandatory binary present: %s' % binary)
+
+# --- P0: full USB SWIP contains bootstrap loader and manifest
+bootstrap = [n for n in names if '/Plugins/NbtAndroidAuto/' in n and '/NbtAndroidAutoUpdate/' not in n]
+check(any(n.endswith('/libNbtAndroidAuto.so') for n in bootstrap),
+      'P0 full USB: bootstrap loader present')
+check(any(n.endswith('/NbtAndroidAuto.manifest') for n in bootstrap),
+      'P0 full USB: bootstrap manifest present')
+
+# --- P0: request is last entry in full USB SWIP
+check(names[-1].endswith('/request'), 'P0 full USB: request is last tar entry')
+
+# --- P0: _verify_swip catches missing mandatory binaries
+bad_out = io.BytesIO()
+with tarfile.open(fileobj=bad_out, mode='w', format=tarfile.GNU_FORMAT) as tar:
+    link = tarfile.TarInfo('%s/%s' % (m.SWIP_PREFIX, m.SWIP_IDENT))
+    link.type = tarfile.SYMTYPE
+    link.linkname = m.SWIP_LINK_TARGET
+    link.mode = 0o777; link.uid = link.gid = 0
+    link.uname = link.gname = 'root'; link.mtime = m.SWIP_MTIME
+    tar.addfile(link)
+    tar.addfile(m._swip_regular(m.SWIP_PREFIX, 0o644, b''))
+    stage = '%s/%s/opt/hmi/data/rw/NbtAndroidAutoUpdate' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    for binary in ['native_service', 'boot.sh']:
+        content = b'\x7fELF_FAKE'
+        tar.addfile(m._swip_regular('%s/slot/%s' % (stage, binary), 0o755, content), io.BytesIO(content))
+    loader_path = '%s/%s/opt/hmi/data/rw/Plugins/NbtAndroidAuto/libNbtAndroidAuto.so' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    loader_data = b'\x7fELF_LOADER'
+    tar.addfile(m._swip_regular(loader_path, 0o755, loader_data), io.BytesIO(loader_data))
+    manifest_path = '%s/%s/opt/hmi/data/rw/Plugins/NbtAndroidAuto/NbtAndroidAuto.manifest' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    manifest_data = b'manifest'
+    tar.addfile(m._swip_regular(manifest_path, 0o644, manifest_data), io.BytesIO(manifest_data))
+    req = b'install b\n'
+    tar.addfile(m._swip_regular('%s/request' % stage, 0o644, req), io.BytesIO(req))
+try:
+    m._verify_swip(bad_out.getvalue(), False)
+    check(False, 'P0 _verify_swip: should catch missing mandatory binaries')
+except m.InstallError as exc:
+    check('missing' in str(exc).lower(), 'P0 _verify_swip: catches missing mandatory binaries')
+
+# --- P0: _verify_swip catches zero-size mandatory binary
+zero_out = io.BytesIO()
+with tarfile.open(fileobj=zero_out, mode='w', format=tarfile.GNU_FORMAT) as tar:
+    link = tarfile.TarInfo('%s/%s' % (m.SWIP_PREFIX, m.SWIP_IDENT))
+    link.type = tarfile.SYMTYPE
+    link.linkname = m.SWIP_LINK_TARGET
+    link.mode = 0o777; link.uid = link.gid = 0
+    link.uname = link.gname = 'root'; link.mtime = m.SWIP_MTIME
+    tar.addfile(link)
+    tar.addfile(m._swip_regular(m.SWIP_PREFIX, 0o644, b''))
+    stage = '%s/%s/opt/hmi/data/rw/NbtAndroidAutoUpdate' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    for binary in m.MANDATORY_SLOT_BINARIES:
+        content = b'' if binary == 'nbt_remote' else b'\x7fELF_FAKE'
+        tar.addfile(m._swip_regular('%s/slot/%s' % (stage, binary), 0o755, content), io.BytesIO(content))
+    loader_path = '%s/%s/opt/hmi/data/rw/Plugins/NbtAndroidAuto/libNbtAndroidAuto.so' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    loader_data = b'\x7fELF_LOADER'
+    tar.addfile(m._swip_regular(loader_path, 0o755, loader_data), io.BytesIO(loader_data))
+    manifest_path = '%s/%s/opt/hmi/data/rw/Plugins/NbtAndroidAuto/NbtAndroidAuto.manifest' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    manifest_data = b'manifest'
+    tar.addfile(m._swip_regular(manifest_path, 0o644, manifest_data), io.BytesIO(manifest_data))
+    req = b'install b\n'
+    tar.addfile(m._swip_regular('%s/request' % stage, 0o644, req), io.BytesIO(req))
+try:
+    m._verify_swip(zero_out.getvalue(), False)
+    check(False, 'P0 _verify_swip: should catch zero-size mandatory binary')
+except m.InstallError as exc:
+    check('zero-size' in str(exc).lower(), 'P0 _verify_swip: catches zero-size nbt_remote')
+
+# --- P0: _verify_swip catches missing bootstrap in full (non-upgrade) SWIP
+no_boot_out = io.BytesIO()
+with tarfile.open(fileobj=no_boot_out, mode='w', format=tarfile.GNU_FORMAT) as tar:
+    link = tarfile.TarInfo('%s/%s' % (m.SWIP_PREFIX, m.SWIP_IDENT))
+    link.type = tarfile.SYMTYPE
+    link.linkname = m.SWIP_LINK_TARGET
+    link.mode = 0o777; link.uid = link.gid = 0
+    link.uname = link.gname = 'root'; link.mtime = m.SWIP_MTIME
+    tar.addfile(link)
+    tar.addfile(m._swip_regular(m.SWIP_PREFIX, 0o644, b''))
+    stage = '%s/%s/opt/hmi/data/rw/NbtAndroidAutoUpdate' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    for binary in m.MANDATORY_SLOT_BINARIES:
+        content = b'\x7fELF_FAKE'
+        tar.addfile(m._swip_regular('%s/slot/%s' % (stage, binary), 0o755, content), io.BytesIO(content))
+    req = b'install b\n'
+    tar.addfile(m._swip_regular('%s/request' % stage, 0o644, req), io.BytesIO(req))
+try:
+    m._verify_swip(no_boot_out.getvalue(), False)
+    check(False, 'P0 _verify_swip: should catch missing bootstrap')
+except m.InstallError as exc:
+    check('bootstrap' in str(exc).lower(), 'P0 _verify_swip: catches missing bootstrap loader/manifest')
+
+# --- P0: _verify_swip passes for upgrade (bootstrap not required)
+upgrade_out = io.BytesIO()
+with tarfile.open(fileobj=upgrade_out, mode='w', format=tarfile.GNU_FORMAT) as tar:
+    link = tarfile.TarInfo('%s/%s' % (m.SWIP_PREFIX, m.SWIP_IDENT))
+    link.type = tarfile.SYMTYPE
+    link.linkname = m.SWIP_LINK_TARGET
+    link.mode = 0o777; link.uid = link.gid = 0
+    link.uname = link.gname = 'root'; link.mtime = m.SWIP_MTIME
+    tar.addfile(link)
+    tar.addfile(m._swip_regular(m.SWIP_PREFIX, 0o644, b''))
+    stage = '%s/%s/opt/hmi/data/rw/NbtAndroidAutoUpdate' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    for binary in m.MANDATORY_SLOT_BINARIES:
+        content = b'\x7fELF_FAKE'
+        tar.addfile(m._swip_regular('%s/slot/%s' % (stage, binary), 0o755, content), io.BytesIO(content))
+    req = b'install b\n'
+    tar.addfile(m._swip_regular('%s/request' % stage, 0o644, req), io.BytesIO(req))
+try:
+    m._verify_swip(upgrade_out.getvalue(), True)
+    check(True, 'P0 _verify_swip: upgrade SWIP passes without bootstrap')
+except m.InstallError as exc:
+    check(False, 'P0 _verify_swip: upgrade SWIP should not require bootstrap: %s' % exc)
+
+# --- P0: _verify_swip catches request not last
+bad_order_out = io.BytesIO()
+with tarfile.open(fileobj=bad_order_out, mode='w', format=tarfile.GNU_FORMAT) as tar:
+    link = tarfile.TarInfo('%s/%s' % (m.SWIP_PREFIX, m.SWIP_IDENT))
+    link.type = tarfile.SYMTYPE
+    link.linkname = m.SWIP_LINK_TARGET
+    link.mode = 0o777; link.uid = link.gid = 0
+    link.uname = link.gname = 'root'; link.mtime = m.SWIP_MTIME
+    tar.addfile(link)
+    tar.addfile(m._swip_regular(m.SWIP_PREFIX, 0o644, b''))
+    stage = '%s/%s/opt/hmi/data/rw/NbtAndroidAutoUpdate' % (m.SWIP_PREFIX, m.SWIP_IDENT)
+    req = b'install b\n'
+    tar.addfile(m._swip_regular('%s/request' % stage, 0o644, req), io.BytesIO(req))
+    for binary in m.MANDATORY_SLOT_BINARIES:
+        content = b'\x7fELF_FAKE'
+        tar.addfile(m._swip_regular('%s/slot/%s' % (stage, binary), 0o755, content), io.BytesIO(content))
+try:
+    m._verify_swip(bad_order_out.getvalue(), True)
+    check(False, 'P0 _verify_swip: should catch request not last')
+except m.InstallError as exc:
+    check('not the last' in str(exc).lower(), 'P0 _verify_swip: catches request not last entry')
+
 print('FAILED: %d' % len(FAILED) if FAILED else 'all passed')
 sys.exit(1 if FAILED else 0)

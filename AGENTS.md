@@ -60,16 +60,48 @@ python3 installer/make_payload.py \
   --built build/qnx-build-<timestamp> \
   --pem-dir local/pem
 
-# Full install USB (slot B, includes loader)
+# Full install USB (slot B, includes loader) — the ONLY format for USB installs
 python3 installer/nbt_aa_installer.py \
   --cli install --method usb --slot b \
   --drive /path/to/output/
-
-# Upgrade-only USB (slot B, preserves existing loader)
-python3 installer/nbt_aa_installer.py \
-  --cli install --method usb --slot b --upgrade \
-  --drive /path/to/output/
 ```
+
+**USB installs MUST use full format** (without `--upgrade`). The `--upgrade` flag is prohibited
+for USB and will raise an error. It may only be used for SSH-based slot-only updates where the
+existing loader on the car is already correct. History: upgrade-only USB SWIPs exclude the bootstrap
+loader and manifest; without them the boot service cannot apply the update.
+
+## USB install verification (read-only SSH)
+
+After USB installation, verify the actual slot on the car:
+
+```bash
+ssh root@<ip> 'cat /var/opt/hmi/data/rw/NbtAndroidAutoRT/slot && echo && \
+  cat /var/opt/hmi/data/rw/NbtAndroidAutoRT/slot-b/version && \
+  ls -la /var/opt/hmi/data/rw/NbtAndroidAutoRT/slot-b/ && \
+  ls -la /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/'
+```
+
+Mandatory slot binaries (all must exist with non-zero size): `native_service`, `oneplus_native`,
+`nbt_knob`, `nbt_hwvideo`, `decode_runner`, `nbt_cluster`, `nbt_remote`, `libNbtAndroidAutoMain.so`,
+`boot.sh`.
+
+## USB install failure history
+
+| Date | Build | Problem | Root cause |
+|------|-------|---------|------------|
+| 2026-12-29 | RC2 | 5 binaries missing on car | `--upgrade` flag excluded bootstrap; boot service did not apply update |
+| 2026-12-30 | RC3 | Same 5 missing | Same root cause; archive was full but USB SWIP format was upgrade-only |
+| 2026-12-31 | RC4 | Fixed | Rebuilt without `--upgrade`; added USB+upgrade prohibition and release gate |
+
+The 5 binaries that were missing: `nbt_remote`, `nbt_knob`, `nbt_cluster`, `nbt_hwvideo`, `decode_runner`.
+They were present in the archive but the boot service never extracted them because the SWIP lacked
+the bootstrap loader (`libNbtAndroidAuto.so`) and manifest (`NbtAndroidAuto.manifest`).
+
+**Key rules:**
+- A full archive does NOT prove a full installed slot.
+- Successful build + host tests do NOT prove successful USB installation.
+- Always verify the actual car state with the SSH command above after installation.
 
 ## ABI verification
 
@@ -89,6 +121,7 @@ readelf -d programs/libNbtAndroidAutoMain.so | grep NEEDED
 - Root-owned artifacts: `sudo rm -rf` to clean
 - `+DIRTY` version: ensure clean `git status` and remote branch contains HEAD
 - `--jobs 1` required: parallel compilation races under QEMU
+- `usbd_reset_device()` returns ENOSYS (rc=19) on QNX 6.5 NBT: the symbol exists but the io-usb driver stub returns ENOSYS. `native_service` adds extra wait after failed reset so the phone's AA session timeout expires.
 
 ## Emergency disable
 

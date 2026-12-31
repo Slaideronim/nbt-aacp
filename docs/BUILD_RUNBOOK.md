@@ -96,7 +96,7 @@ Replace `<timestamp>` with the actual build directory name.
 
 ## USB SWIP Packaging
 
-### Full install (slot B, includes loader — for first install or loader update)
+### Full install (slot B, includes loader — the ONLY format for USB)
 
 ```bash
 python3 installer/nbt_aa_installer.py \
@@ -104,13 +104,9 @@ python3 installer/nbt_aa_installer.py \
   --drive /path/to/output/
 ```
 
-### Upgrade-only install (slot B, preserves existing loader)
-
-```bash
-python3 installer/nbt_aa_installer.py \
-  --cli install --method usb --slot b --upgrade \
-  --drive /path/to/output/
-```
+> **`--upgrade` is prohibited for USB installs** and will raise an error. Upgrade-only SWIPs exclude
+> the bootstrap loader and manifest; without them the boot service cannot apply the update. This
+> caused repeated failed installations (2026-12-29/30). Use `--upgrade` only for SSH-based updates.
 
 ### Uninstall
 

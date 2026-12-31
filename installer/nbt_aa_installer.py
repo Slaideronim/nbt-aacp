@@ -511,6 +511,12 @@ def load_manifest():
 
 # --------------------------------------------------------------------------------------------------------------------
 # USB SWIP updates: build the tar from the same payload and write it to a USB drive or folder
+MANDATORY_SLOT_BINARIES = [
+    'native_service', 'oneplus_native', 'nbt_knob', 'nbt_hwvideo', 'decode_runner',
+    'nbt_cluster', 'nbt_remote', 'libNbtAndroidAutoMain.so', 'boot.sh',
+]
+
+
 def _swip_regular(name, mode, data):
     info = tarfile.TarInfo(name)
     info.type = tarfile.REGTYPE
@@ -567,9 +573,15 @@ def bootstrap_entries(manifest, srm=False):
     return [(e['target'], e['mode'], e['data']) for e in plugin]
 
 
-def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=False):
+def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=False, method=None):
     """The SWIP tar: staged files under NbtAndroidAutoUpdate, bootstrap files, request last.
-    upgrade=True skips bootstrap_entries (the loader), preserving the existing loader on the car."""
+    upgrade=True skips bootstrap_entries (the loader), preserving the existing loader on the car.
+    method='usb' with upgrade=True raises InstallError — USB installs require the full format."""
+    if upgrade and method == 'usb':
+        raise InstallError(
+            '--upgrade is prohibited for USB installs. '
+            'The USB SWIP must include the bootstrap loader and manifest for the boot service to apply it. '
+            'Use --upgrade only for SSH-based slot-only updates.')
     root_under_var = UPDATE_DIR[len('/var/'):]
     entries = []
     if action == 'uninstall':
@@ -601,7 +613,34 @@ def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=
         for name, mode, data in entries:
             tar.addfile(_swip_regular('%s/%s/%s' % (SWIP_PREFIX, SWIP_IDENT, name), mode, data),
                         io.BytesIO(data))
-    return out.getvalue()
+    result = out.getvalue()
+    if action == 'install':
+        _verify_swip(result, upgrade, srm)
+    return result
+
+
+def _verify_swip(data, upgrade, srm=False):
+    """P0 release gate: verify the SWIP tar contains all mandatory components."""
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        members = tar.getmembers()
+        names = [m.name for m in members]
+    slot_names = [n.rsplit('/', 1)[-1] for n in names if '/NbtAndroidAutoUpdate/slot/' in n]
+    missing = [b for b in MANDATORY_SLOT_BINARIES if b not in slot_names]
+    if missing:
+        raise InstallError('SWIP release gate FAIL: mandatory slot binaries missing: %s' % ', '.join(missing))
+    for m in members:
+        leaf = m.name.rsplit('/', 1)[-1]
+        if m.isreg() and m.size == 0 and leaf in MANDATORY_SLOT_BINARIES:
+            raise InstallError('SWIP release gate FAIL: zero-size mandatory binary: %s' % leaf)
+    if not upgrade and not srm:
+        bootstrap = [n for n in names if '/Plugins/NbtAndroidAuto/' in n and '/NbtAndroidAutoUpdate/' not in n]
+        has_loader = any(n.endswith('/libNbtAndroidAuto.so') for n in bootstrap)
+        has_manifest = any(n.endswith('/NbtAndroidAuto.manifest') for n in bootstrap)
+        if not has_loader or not has_manifest:
+            raise InstallError('SWIP release gate FAIL: bootstrap loader or manifest missing from full SWIP')
+    if not members[-1].name.endswith('/request'):
+        raise InstallError('SWIP release gate FAIL: request is not the last entry in the tar')
+
 
 def _win_kernel32():
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -771,7 +810,7 @@ def write_usb_update(target, manifest, slot=None, srm=False, action='install', l
     else:
         if slot is None:
             slot = 'auto'
-        data = build_swip_update(manifest, slot, srm, upgrade=upgrade)
+        data = build_swip_update(manifest, slot, srm, upgrade=upgrade, method='usb')
     root, info = check_drive(target, allow_fixed=allow_fixed, allow_unformatted=format_first)
     if format_first:
         info = format_fat32(root, log)
@@ -1327,7 +1366,7 @@ def run_cli(args):
                 data = build_swip_update(manifest, action='uninstall')
                 label = 'uninstall'
             else:
-                data = build_swip_update(manifest, usb_slot, srm=args.srm, upgrade=upgrade)
+                data = build_swip_update(manifest, usb_slot, srm=args.srm, upgrade=upgrade, method='usb')
                 label = 'slot %s, %s%s' % (usb_slot.upper(), 'with SRM' if args.srm else 'without SRM',
                                             ', upgrade (loader preserved)' if upgrade else '')
             print('DRY RUN: would write %s (%d bytes, SHA-256 %s, %s) to %s' % (
