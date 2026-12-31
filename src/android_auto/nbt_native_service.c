@@ -2149,7 +2149,13 @@ int main(int argc, char** argv)
         /* The last attempt failed (user 2026-11-12: after "Restart Android Auto" the phone often did not come back until
          * it was replugged): reset its USB port, the software version of pulling the cable, and try again with increasing
          * delay (2, 4, 8, 15, 30 s). "Reconnect the phone" after AA_TRIES (5) consecutive failures; a real unplug
-         * (> 10 s), a good session (>= 60 s) or a manual reconnect starts the count again. */
+         * (> 10 s), a good session (>= 60 s) or a manual reconnect starts the count again.
+         *
+         * Car 2026-12-31: on QNX 6.5 NBT, usbd_reset_device() returns ENOSYS (rc=19) — the io-usb driver does not
+         * implement it. When the reset fails, the phone keeps the old session's TLS state, and the next AA session gets
+         * "Invalid channel, empty frame or premature encryption" immediately after VersionRequest. Add extra wait (2 s)
+         * after the normal backoff so the phone's own AA session timeout expires, then let the main loop re-switch AOA
+         * from scratch which forces a fresh session on both sides. */
         if (attempts > 0) {
             if (resets >= AA_TRIES) {
                 int b2, d2;
@@ -2183,6 +2189,12 @@ int main(int argc, char** argv)
                     sleep(1);
             }
             attempts = 0;
+            if (log_has("reset.log", "USB_RESET_UNAVAILABLE") ||
+                log_has("reset.log", "USB_RESET rc=19")) {
+                printf("[native] USB reset not supported on this io-usb (ENOSYS): "
+                       "extra 2 s for the phone's own session timeout\n");
+                sleep(2);
+            }
             continue;
         }
 
