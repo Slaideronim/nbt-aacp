@@ -512,8 +512,16 @@ def load_manifest():
 # --------------------------------------------------------------------------------------------------------------------
 # USB SWIP updates: build the tar from the same payload and write it to a USB drive or folder
 MANDATORY_SLOT_BINARIES = [
-    'native_service', 'oneplus_native', 'nbt_knob', 'nbt_hwvideo', 'decode_runner',
-    'nbt_cluster', 'nbt_remote', 'libNbtAndroidAutoMain.so', 'boot.sh',
+    'libNbtAndroidAutoMain.so', 'boot.sh',
+    'native_service', 'oneplus_native',
+    'nbt_knob', 'nbt_hwvideo', 'nbt_cluster', 'decode_runner',
+    'accessory_window', 'fifo_http',
+    'nbt_decoder', 'nbt_carplay',
+    'nbt_wifi', 'nbt_btlink', 'nbt_iapgate',
+    'nbt_remote', 'nbt_keygen', 'nbt_reset',
+    'dropbear', 'sftp-server',
+    'nbt_hmi_peek',
+    'libnbt_a2i_shim.so',
 ]
 
 

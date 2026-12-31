@@ -392,11 +392,14 @@ try:
 except m.InstallError as exc:
     check('prohibited' in str(exc).lower(), 'P0 USB+upgrade: raises InstallError with "prohibited"')
 
-# --- P0: full USB SWIP contains all mandatory slot binaries
+# --- P0: full USB SWIP contains all 22 mandatory slot binaries (synced with aa_service.h)
 data = m.build_swip_update(manifest, 'b', False, method='usb')
 with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-    names = [member.name for member in tar.getmembers()]
+    members = tar.getmembers()
+    names = [member.name for member in members]
+    request_data = tar.extractfile(members[-1]).read()
 slot_names = [n.rsplit('/', 1)[-1] for n in names if '/NbtAndroidAutoUpdate/slot/' in n]
+check(len(m.MANDATORY_SLOT_BINARIES) == 22, 'P0: MANDATORY_SLOT_BINARIES has 22 entries (matches aa_service.h)')
 for binary in m.MANDATORY_SLOT_BINARIES:
     check(binary in slot_names, 'P0 full USB: mandatory binary present: %s' % binary)
 
@@ -407,8 +410,9 @@ check(any(n.endswith('/libNbtAndroidAuto.so') for n in bootstrap),
 check(any(n.endswith('/NbtAndroidAuto.manifest') for n in bootstrap),
       'P0 full USB: bootstrap manifest present')
 
-# --- P0: request is last entry in full USB SWIP
+# --- P0: request is last entry with exact content "install b\n"
 check(names[-1].endswith('/request'), 'P0 full USB: request is last tar entry')
+check(request_data == b'install b\n', 'P0 full USB: request content is exactly "install b\\n"')
 
 # --- P0: _verify_swip catches missing mandatory binaries
 bad_out = io.BytesIO()

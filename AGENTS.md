@@ -103,6 +103,12 @@ the bootstrap loader (`libNbtAndroidAuto.so`) and manifest (`NbtAndroidAuto.mani
 - Successful build + host tests do NOT prove successful USB installation.
 - Always verify the actual car state with the SSH command above after installation.
 
+## Wireless AA / Bluetooth status
+
+BT SDP registration cycle (`ERROR_DEFAULT` → deregister → re-register → `ERROR_NONE`) observed in
+logs. This is normal startup behavior, not a confirmed defect. Wireless AA functionality **not
+verified on the car** — vehicle test pending.
+
 ## ABI verification
 
 ```bash
@@ -121,7 +127,7 @@ readelf -d programs/libNbtAndroidAutoMain.so | grep NEEDED
 - Root-owned artifacts: `sudo rm -rf` to clean
 - `+DIRTY` version: ensure clean `git status` and remote branch contains HEAD
 - `--jobs 1` required: parallel compilation races under QEMU
-- `usbd_reset_device()` returns ENOSYS (rc=19) on QNX 6.5 NBT: the symbol exists but the io-usb driver stub returns ENOSYS. `native_service` adds extra wait after failed reset so the phone's AA session timeout expires.
+- `usbd_reset_device()` returns ENODEV (rc=19, QNX `errno.h`) on NBT Classic: the symbol exists but the driver returns an error. `native_service` adds a bounded extra delay after a failed reset before retrying. Physical cause of USB errors (CRC, timeout, stall) not determinable without car — cable/EMI hypothesis only.
 
 ## Emergency disable
 
