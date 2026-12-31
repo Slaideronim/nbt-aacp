@@ -8,7 +8,7 @@
  * Tests:
  *   - CarPlay exponential backoff: 2, 4, 8, 16, 30 s, capped at 30 s
  *   - CarPlay max 6 tries before "replug required"
- *   - Android Auto max 3 USB resets before "replug required"
+ *   - Android Auto max 5 USB resets (AA_TRIES) before "replug required"
  *   - 60 s+ session resets both attempts and resets counters
  *   - 10 s+ absence resets all counters
  *   - Manual reconnect resets counters
@@ -28,6 +28,7 @@ static void check(const char *what, int ok)
 
 /* Copied from nbt_native_service.c */
 #define CARPLAY_TRIES 6
+#define AA_TRIES 5
 static int carplay_retry_s(int failures)
 {
     const int s = 2 << (failures > 1 ? failures - 1 : 0);
@@ -51,55 +52,45 @@ int main(void)
     /* ---- Android Auto retry invariants ----
      *
      * The AA retry policy in native_service's main loop (not a callable function, tested by invariant):
-     *   - Max 3 USB resets (resets >= 3 -> replug_required)
+     *   - Max AA_TRIES (5) USB resets (resets >= AA_TRIES -> replug_required)
      *   - After each reset, attempts is zeroed (the next session is a fresh try)
      *   - A session lasting >= 60 s resets both attempts and resets to 0
      *   - Device absent > 10 s resets all counters (resets, carplay_failures)
      *   - Manual reconnect (RECONNECT_FILE) resets attempts and resets to 0
-     *   - When USB reset returns ENOSYS (rc=19), wait 5 s instead of 3 s
+     *   - When USB reset fails (rc != 0 or USB_RESET_UNAVAILABLE), bounded extra delay before retry
      *
      * These are code-review assertions, not runtime tests (the logic is in the main loop).
-     * The checks below verify the constants used in those paths.
      */
+    check("aa tries is 5", AA_TRIES == 5);
     {
-        /* Simulate the AA retry counter logic */
         int attempts = 0, resets = 0;
-        int session_ok;
+        int i, session_ok;
 
-        /* Scenario 1: three failed sessions, three USB resets, then replug_required */
-        attempts = 1;  /* session failed */
-        check("aa reset 1: resets < 3", resets < 3);
-        ++resets; attempts = 0;  /* reset_phone(); attempts = 0 */
-        check("aa after reset 1: resets=1 attempts=0", resets == 1 && attempts == 0);
-
-        attempts = 1;  /* second session failed */
-        check("aa reset 2: resets < 3", resets < 3);
-        ++resets; attempts = 0;
-        check("aa after reset 2: resets=2 attempts=0", resets == 2 && attempts == 0);
-
-        attempts = 1;  /* third session failed */
-        check("aa reset 3: resets < 3", resets < 3);
-        ++resets; attempts = 0;
-        check("aa after reset 3: resets=3 attempts=0", resets == 3 && attempts == 0);
-
-        attempts = 1;  /* fourth session failed */
-        check("aa replug required: resets >= 3", resets >= 3);
+        /* Scenario 1: five failed sessions, five USB resets, then replug_required */
+        for (i = 0; i < AA_TRIES; ++i) {
+            attempts = 1;
+            check("aa: not yet replug_required", resets < AA_TRIES);
+            ++resets; attempts = 0;
+        }
+        check("aa after 5 resets: resets == AA_TRIES", resets == AA_TRIES);
+        attempts = 1;
+        check("aa replug_required: resets >= AA_TRIES", resets >= AA_TRIES);
 
         /* Scenario 2: good session (>= 60 s) resets counters */
-        resets = 2; attempts = 1;
-        session_ok = 1;  /* session ran >= 60 s */
+        resets = 4; attempts = 1;
+        session_ok = 1;
         if (session_ok) attempts = resets = 0;
         check("aa good session resets attempts", attempts == 0);
         check("aa good session resets resets", resets == 0);
 
         /* Scenario 3: device absent > 10 s resets all */
-        resets = 3;
-        resets = 0;  /* absent > 10 s */
+        resets = 4;
+        resets = 0;
         check("aa absent resets resets counter", resets == 0);
 
         /* Scenario 4: manual reconnect resets counters */
-        resets = 2; attempts = 1;
-        attempts = resets = 0;  /* reconnect */
+        resets = 3; attempts = 1;
+        attempts = resets = 0;
         check("aa reconnect resets attempts", attempts == 0);
         check("aa reconnect resets resets", resets == 0);
     }

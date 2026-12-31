@@ -2151,11 +2151,9 @@ int main(int argc, char** argv)
          * delay (2, 4, 8, 15, 30 s). "Reconnect the phone" after AA_TRIES (5) consecutive failures; a real unplug
          * (> 10 s), a good session (>= 60 s) or a manual reconnect starts the count again.
          *
-         * Car 2026-12-31: on QNX 6.5 NBT, usbd_reset_device() returns ENOSYS (rc=19) — the io-usb driver does not
-         * implement it. When the reset fails, the phone keeps the old session's TLS state, and the next AA session gets
-         * "Invalid channel, empty frame or premature encryption" immediately after VersionRequest. Add extra wait (2 s)
-         * after the normal backoff so the phone's own AA session timeout expires, then let the main loop re-switch AOA
-         * from scratch which forces a fresh session on both sides. */
+         * Car 2026-12-31: on QNX 6.5 NBT, usbd_reset_device() returns ENODEV (rc=19, errno.h). The phone
+         * keeps its USB state after a failed reset. Add a bounded extra delay after the normal backoff so the
+         * main loop re-switches AOA from scratch. */
         if (attempts > 0) {
             if (resets >= AA_TRIES) {
                 int b2, d2;
@@ -2190,9 +2188,8 @@ int main(int argc, char** argv)
             }
             attempts = 0;
             if (log_has("reset.log", "USB_RESET_UNAVAILABLE") ||
-                log_has("reset.log", "USB_RESET rc=19")) {
-                printf("[native] USB reset not supported on this io-usb (ENOSYS): "
-                       "extra 2 s for the phone's own session timeout\n");
+                log_has("reset.log", "USB_RESET rc=")) {
+                printf("[native] USB reset failed: extra 2 s before retry\n");
                 sleep(2);
             }
             continue;

@@ -424,8 +424,8 @@ int main(int argc, char** argv) {
     if (versioning || inspecting) { result = version_probe(device, &instance, inspecting); goto done; }
     if (resetting) {
         /* usbd_reset_device is not in the USBD public API; it exists in some io-usb builds. On NBT Classic (QNX 6.5),
-         * the symbol is present but the driver returns ENOSYS (rc=19): the function is a stub. When this happens the
-         * phone keeps its old USB state; native_service compensates by waiting for the phone's session timeout. */
+         * the symbol is present but the driver returns ENODEV (rc=19, errno.h). When this happens the phone keeps
+         * its USB state; native_service adds a bounded extra delay before retrying. */
         void* self = dlopen(NULL, RTLD_NOW);
         int (*reset_device)(struct usbd_device*) =
             self ? (int (*)(struct usbd_device*))dlsym(self, "usbd_reset_device") : NULL;
