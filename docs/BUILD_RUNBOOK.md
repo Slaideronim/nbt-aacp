@@ -118,6 +118,33 @@ python3 installer/nbt_aa_installer.py \
 
 All produce `UPD12345.BIN` in the target directory. The FAT32 warning on non-FAT targets is expected.
 
+## Wi-Fi Package (Termux)
+
+Builds a ZIP for over-the-air installation via the RTL8812BU access point and Termux on Android.
+
+```bash
+# From the build host, after a successful build and payload generation:
+python3 installer/make_wifi_package.py \
+  --built build/qnx-build-<timestamp> \
+  --pem-dir local/pem \
+  --output /tmp/NBT-WIFI-<version>.zip
+```
+
+The ZIP contains: `install.sh`, `verify.sh`, `status.sh`, `README-RU.txt`, `FILES.tsv`,
+`SHA256SUMS`, `slot/` (38 files) and `verify/` (reference plugin and runtime files).
+
+**Always test from the extracted archive**, not from the build tree:
+
+```bash
+mkdir /tmp/wifi-test && cd /tmp/wifi-test
+unzip /tmp/NBT-WIFI-<version>.zip
+sha256sum -c SHA256SUMS
+wc -l FILES.tsv   # must be 38
+ls slot/ | wc -l  # must be 38
+```
+
+See `installer/wifi/README-RU.txt` for end-user installation instructions.
+
 ## Testing
 
 ### Host tests in test-runner container

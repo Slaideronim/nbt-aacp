@@ -106,8 +106,49 @@ the bootstrap loader (`libNbtAndroidAuto.so`) and manifest (`NbtAndroidAuto.mani
 ## Wireless AA / Bluetooth status
 
 BT SDP registration cycle (`ERROR_DEFAULT` → deregister → re-register → `ERROR_NONE`) observed in
-logs. This is normal startup behavior, not a confirmed defect. Wireless AA functionality **not
-verified on the car** — vehicle test pending.
+logs. This is normal startup behavior, not a confirmed defect.
+
+**Block 3 patch applied** (aa_bt.c, nbt_native_service.c):
+- SDP discovery refresh when a ticked phone connects and AP is ready.
+- Discovery limited to 5 attempts with increasing delays (3, 6, 12, 24, 30 s).
+- Late phone requests accepted after the discovery cap.
+- Permission rechecked on connect answer (tick revoked between request and answer → disconnect).
+- Race condition fix: GCF call IDs published under the mutex before an incoming request can take it.
+- `deregister_answer()` keeps the lock across `gcf_call(REGISTER_AA)` to prevent ID race.
+- Stale connect answers ignored (ID mismatch guard in `connect_answer()`).
+- 180-second passive pairing window: btlink runs during initial stick pairing even before a phone
+  is ticked, so AAW SDP is visible for the phone's first scan.
+- GCF parser (`gcf_quoted()`) handles double-quoted, unquoted, and overflow values; rejects empty
+  and unknown address formats instead of serving them without a tick check.
+- `iap_ask()` suppressed when AA connect or worker is in progress (prevents AA/iAP competition).
+- `wifi_diag_update()` moved into `report()` to keep diagnostics current during wait states.
+
+Wireless AA functionality **not verified on the car** — vehicle test pending.
+
+## Wi-Fi installation
+
+Wi-Fi installer (`installer/wifi/`) delivers a Termux-compatible ZIP for over-the-air updates
+via the RTL8812BU access point. Confirmed working on the car (2026-12-31, Slot B, 38/38 files).
+
+**Mandatory regression requirements for all Wi-Fi releases:**
+
+| Requirement | Detail |
+|-------------|--------|
+| SSH login | `admin`, port 8000, IP 192.168.105.1 |
+| UID | `admin` has UID 0 on this NBT; `id -u` returns leading whitespace — normalize before comparing |
+| Missing commands | `printf` and `sync` are absent on this QNX 6.5; use `echo` and atomic rename |
+| Hardcoded versions | Prohibited; read from payload, not from previous release constants |
+| Identical credentials | `install.sh` and `verify.sh` must use the same SSH user (default: `admin`) |
+| Running slot guard | Writing to the running slot is prohibited; `running=b` → safe stop, tell user to switch to A |
+| File verification | All 38 slot files must be transferred and independently read back for byte comparison |
+| Critical binaries | `nbt_remote`, `nbt_knob`, `nbt_cluster`, `nbt_hwvideo`, `decode_runner` — their absence is NO-GO |
+| Final ZIP test | Verify from the extracted archive, not from the build tree |
+| QUEUED ≠ APPLIED | A successful `request` file does not prove the boot service applied it |
+| Proven ≠ AA working | A proven slot means 2 min without crash, not a working AA session |
+
+**QNX shell compatibility:** remote commands must work in the limited QNX 6.5 shell. No GNU
+coreutils, bash, Python, readelf, nm, or sha256sum on the car. Complex processing (SHA-256,
+normalization) runs on the Termux side.
 
 ## ABI verification
 
