@@ -94,6 +94,9 @@
 #ifndef AA_BT_FIRST_RENEW_MS
 #define AA_BT_FIRST_RENEW_MS (AA_BT_RENEW_MS < 4000 ? AA_BT_RENEW_MS : 4000)
 #endif
+#ifndef AA_BT_FAIL_RENEW_MS
+#define AA_BT_FAIL_RENEW_MS 3000   /* faster re-registration after a failed Wi-Fi join */
+#endif
 
 #define AA_BT_SECURITY_WPA2_PERSONAL 8
 #define AA_BT_AP_TYPE_STATIC         0
@@ -135,6 +138,8 @@ static struct prep {
 } g_prep;
 static char g_said_iap[48] = "-", g_said_aa[48] = "-";   /* the last answer to a renewal that was logged */
 static long long g_iap_call_at, g_aa_call_at, g_aa_ok_at;
+static int g_wifi_fails;                 /* consecutive failed Wi-Fi joins (WifiConnectStatus != 0) */
+static long long g_wifi_fail_at;         /* when the last failure was */
 static volatile int g_was_active;
 static long long g_no_req_since;          /* when active && up && waits first saw a ticked connected phone */
 static int g_no_req_logged;
@@ -535,11 +540,19 @@ static void* rfcomm_worker(void* arg)
                 unsigned long long st;
                 if (pb_get_varint(rx + 4, plen, 1, &st) == 0) {
                     printf("AA_BT_CONNECT_STATUS status=%d\n", (int)st);
+                    pthread_mutex_lock(&g_m);
                     if ((int)st == 0) {
-                        pthread_mutex_lock(&g_m);
                         g_aa_ok_at = now_ms();
-                        pthread_mutex_unlock(&g_m);
+                        g_wifi_fails = 0;
+                    } else {
+                        ++g_wifi_fails;
+                        g_wifi_fail_at = now_ms();
+                        /* faster re-registration so the phone retries sooner */
+                        if (g_wifi_fails <= 5)
+                            g_reg_next = now_ms() + AA_BT_FAIL_RENEW_MS;
+                        printf("AA_BT_WIFI_JOIN_FAILED n=%d status=%d\n", g_wifi_fails, (int)st);
                     }
+                    pthread_mutex_unlock(&g_m);
                 }
                 /* Handshake finished (either phone joined Wi-Fi or failed and will retry):
                  * close /dev/AA1 from this same thread and wake bt_thread to disconnect the handle. */
@@ -1129,11 +1142,25 @@ void aa_bt_tick(void)
     /* not while bt_thread registers the iPhone's service: it would read the answers away */
     idle = g_uspp_handle < 0 && g_iap_handle < 0 && g_iap_call < 0 && !g_request[0] && !g_prep.kind && !g_iap_due;
     renew = active && (g_aa_again || (up && (waits || coming)));   /* on its way, but not there yet: it may have failed to join */
+    /* after 5 consecutive failed Wi-Fi joins: stop re-registering until a sustained session, a new phone,
+     * or a manual reconnect (the counter is reset by aa_bt_start, by a successful join, or by going quiet for 5 min) */
+    if (g_wifi_fails >= 5 && renew && !g_aa_again) {
+        if (!g_wifi_fail_at || now - g_wifi_fail_at > 300000) {
+            g_wifi_fails = 0;   /* quiet for 5 minutes: try again */
+            puts("AA_BT_WIFI_FAIL_RESET reason=timeout");
+        } else
+            renew = 0;
+    }
     /* not along with the list: its answer comes before theirs, and prep_start() turns the iPhone down till they are in */
     if (idle && !do_list && (renew || !coming) && (g_aa_again || now >= g_reg_next)) {
         do_reg = 1;
         g_aa_again = 0;
-        g_reg_next = now + AA_BT_RENEW_MS;
+        /* after a failed Wi-Fi join, use increasing delay: 3, 6, 12, 24, 30 s */
+        if (g_wifi_fails > 0 && g_wifi_fails <= 5) {
+            static const int delays[] = {3000, 6000, 12000, 24000, 30000};
+            g_reg_next = now + delays[g_wifi_fails - 1];
+        } else
+            g_reg_next = now + AA_BT_RENEW_MS;
     }
     pthread_mutex_unlock(&g_m);
 
@@ -1447,6 +1474,8 @@ int aa_bt_start(unsigned short port)
     g_uspp_handle = -1;
     g_worker_running = 0;
     g_need_disconnect = 0;
+    g_wifi_fails = 0;
+    g_wifi_fail_at = 0;
     if (pthread_create(&g_bt_thread, NULL, bt_thread, NULL) != 0) {
         pthread_mutex_unlock(&g_m);
         return -1;
