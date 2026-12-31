@@ -35,6 +35,7 @@
 #define AA_BT_ACTIVE_FILE "/tmp/nbt-tests/aa-bt-active"
 #define IAP_DEV_PATH "/tmp/nbt-tests/aa-bt-IAP1"
 #define AA_BT_RENEW_MS 1000
+#define AA_BT_FAIL_RENEW_MS 300
 static int fake_open(const char* path, int flags, ...);
 static ssize_t late_write(int fd, const void* data, size_t n);
 #define open fake_open
@@ -321,6 +322,15 @@ static int runs(const struct wl_up* up)
 
     begin(0, 0, 0);
     touch(NBT_BT_WAIT);
+    {
+        char value[8];
+        ok &= check(!gcf_quoted("service = \"AAW\"", "service", value, sizeof(value)) &&
+                    !strcmp(value, "AAW") && !gcf_quoted("service=AAW;", "service", value, sizeof(value)) &&
+                    !strcmp(value, "AAW") && gcf_quoted("service='AAWxxxxx'", "service", value, sizeof(value)),
+                    "GCF variants and overflow");
+        service_request("service='AAW' address='bad'");
+        ok &= check(!g_aa_req_seen && !g_aa_accepted, "invalid address cannot claim discovery");
+    }
     phone_asks("02:1A:2B:3C:4D:60");
     ok &= check(!g_aa_accepted, "a phone that is not ticked gets no answer");
     phone_asks("02:1A:2B:3C:4D:5F");
@@ -383,6 +393,16 @@ static int runs(const struct wl_up* up)
     ok &= check(g_iap_asked == n, "iPhone: not asked while its channel is there");
     unlink(IAP_DEV_PATH);
     finish();
+
+    begin(up, 0, 0);
+    touch(NBT_BT_WAIT);
+    ok &= check(until(&g_renewals, 1, 900), "connected and AP ready: refresh before periodic timer");
+    ok &= check(until(&g_renewals, 5, 8000) && !until(&g_renewals, 6, 1800) &&
+                !g_aa_accepted && g_tab[1], "silent phone: stop at five and keep AAW advertised");
+    phone_asks("02:1A:2B:3C:4D:5F");
+    ok &= check(until(&g_aa_accepted, 1, 2000), "late phone request after discovery cap");
+    finish();
+    unlink(AA_BT_PHONE_FILE);
 
     begin(up, 0, 1);
     touch(NBT_BT_WAIT);

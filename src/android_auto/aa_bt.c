@@ -139,11 +139,11 @@ static struct prep {
 static char g_said_iap[48] = "-", g_said_aa[48] = "-";   /* the last answer to a renewal that was logged */
 static long long g_iap_call_at, g_aa_call_at, g_aa_ok_at;
 static int g_wifi_fails;                 /* consecutive failed Wi-Fi joins (WifiConnectStatus != 0) */
-static long long g_wifi_fail_at;         /* when the last failure was */
 static volatile int g_was_active;
 static long long g_no_req_since;          /* when active && up && waits first saw a ticked connected phone */
 static int g_no_req_logged;
 static volatile int g_iap_due;            /* active now: bt_thread registers the iPhone's service */
+static unsigned g_discovery_tries; /* SDP refreshes while waiting for the first AAW request */
 static int g_aa_again;                    /* active now: the service renewed at once, a connected phone asks then */
 static long long g_run_at;                /* bt_run() opened its connection */
 static int g_aa_req_seen;                 /* a ticked phone asked for AAW while connected */
@@ -320,16 +320,24 @@ static const char* gcf_find_key(const char* msg, const char* pat)
 
 static int gcf_quoted(const char* msg, const char* key, char* out, size_t cap)
 {
-    char pat[64];
-    const char *p, *e;
+    const char *p = gcf_find_key(msg, key), *e;
     size_t n;
-    snprintf(pat, sizeof(pat), "%s='", key);
-    p = gcf_find_key(msg, pat);
-    if (!p || !(e = strchr(p, '\'')))
+    if (!p)
         return -1;
+    p += strspn(p, " \t");
+    if (*p++ != '=')
+        return -1;
+    p += strspn(p, " \t");
+    if (*p == '\'' || *p == '"') {
+        const char quote = *p++;
+        e = strchr(p, quote);
+        if (!e)
+            return -1;
+    } else
+        e = p + strcspn(p, " \t\r\n;,}");
     n = (size_t)(e - p);
-    if (n >= cap)
-        n = cap - 1;
+    if (!n || n >= cap)
+        return -1;
     memcpy(out, p, n);
     out[n] = '\0';
     return 0;
@@ -418,8 +426,7 @@ static const char* gcf_error(const char* msg, char* out, size_t cap)
 
 /* ---- whose phone ----
  * 1 = ticked for wireless, 0 = not ticked, -1 = WICOME's address text is not understood (it has not been looked at on
- * a car: taken with or without colons or dashes, and with "0x" in front): such a phone cannot be told apart and is
- * served as before. shape (may be 0): the text with every hex digit as 'h', for the log, never the address itself. */
+ * a car: taken with or without colons or dashes, and with "0x" in front): reject unknown formats. shape (may be 0): the text with every hex digit as 'h', for the log, never the address itself. */
 #ifndef AA_BT_TICK_DIR
 #define AA_BT_TICK_DIR NBT_BT_DIR
 #endif
@@ -546,7 +553,6 @@ static void* rfcomm_worker(void* arg)
                         g_wifi_fails = 0;
                     } else {
                         ++g_wifi_fails;
-                        g_wifi_fail_at = now_ms();
                         /* faster re-registration so the phone retries sooner */
                         if (g_wifi_fails <= 5)
                             g_reg_next = now_ms() + AA_BT_FAIL_RENEW_MS;
@@ -805,6 +811,18 @@ static int aa_accept(const char* address)
 {
     const long long now = now_ms();
     pthread_mutex_lock(&g_m);
+    if (g_uspp_handle >= 0 || g_worker_running ||
+        (g_aa_call >= 0 && now - g_aa_call_at < 45000)) {
+        pthread_mutex_unlock(&g_m);
+        return 0;
+    }
+    if (!btlink_active() || aa_bt_allowed(address, 0, 0) != 1) {
+        if (!strcmp(g_request, address))
+            g_request[0] = 0;
+        pthread_mutex_unlock(&g_m);
+        puts("AA_BT_SERVICE_REQUEST_IGNORED reason=tick-revoked");
+        return 0;
+    }
     if (g_prep.kind || ((g_aa_dereg_call >= 0 || g_aa_reg_call >= 0) && now - g_reg_sent < 3000)) {
         if (strcmp(g_request, address)) {
             snprintf(g_request, sizeof(g_request), "%s", address);
@@ -832,15 +850,14 @@ static void service_request(const char* buf)
     gcf_quoted(buf, "address", addr, sizeof(addr));
     if (!strcmp(svc, IAP_SERVICE))
         puts("IAP_BT_SERVICE_REQUEST the iPhone asks by itself: not answered, we connect");
-    if (strcmp(svc, AA_BT_SERVICE) != 0 || !addr[0])
+    if (strcmp(svc, AA_BT_SERVICE))
         return;
     allowed = aa_bt_allowed(addr, shape, sizeof(shape));
-    if (!allowed) {
-        puts("AA_BT_SERVICE_REQUEST_IGNORED reason=not-ticked-for-wireless");
+    if (allowed != 1) {
+        puts(allowed < 0 ? "AA_BT_SERVICE_REQUEST_IGNORED reason=invalid-address" :
+                           "AA_BT_SERVICE_REQUEST_IGNORED reason=not-ticked-for-wireless");
         return;
     }
-    if (allowed < 0)
-        printf("AA_BT_ADDRESS_NOT_UNDERSTOOD shape=%s: served without its tick\n", shape);
     pthread_mutex_lock(&g_m);
     g_aa_req_seen = 1;
     pthread_mutex_unlock(&g_m);
@@ -851,7 +868,7 @@ static void service_request(const char* buf)
         int ignore;
         pthread_mutex_lock(&g_m);
         ignore = g_uspp_handle >= 0 || g_worker_running ||
-                 (g_aa_call >= 0 && now - g_aa_call_at < 10000) ||
+                 (g_aa_call >= 0 && now - g_aa_call_at < 45000) ||
                  (coming && g_aa_ok_at && now - g_aa_ok_at < 15000);
         pthread_mutex_unlock(&g_m);
         if (ignore) {
@@ -917,6 +934,11 @@ static void iap_ask(char phones[][64], int count)
     char address[64] = "";
     int i;
     pthread_mutex_lock(&g_m);
+    if (g_request[0] || g_worker_running || g_uspp_handle >= 0 ||
+        (g_aa_call >= 0 && now - g_aa_call_at < 45000)) {
+        pthread_mutex_unlock(&g_m);
+        return;
+    }
     for (i = 0; i < count && !address[0] && g_iap_call < 0 && g_iap_handle < 0 && !g_prep.kind; ++i)
         if (now >= ask_of(phones[i])->next)
             snprintf(address, sizeof(address), "%s", phones[i]);
@@ -970,7 +992,7 @@ static void device_list(const char* buf)
     static int said_shape, said_n = -1, said_c = -1;
     const int n = gcf_list(buf, "address_list", address, 32);
     const int k = gcf_list(buf, "connection_list", state, 32);
-    int i, count = 0, connected = 0;
+    int i, count = 0, connected = 0, refresh = 0;
     const long long now = now_ms();
     if (n < 0 || k != n) {
         if (!said_shape++) {   /* how it looks, without a name or an address */
@@ -1009,8 +1031,17 @@ static void device_list(const char* buf)
             snprintf(phones[count++], 64, "%s", address[i]);
     }
     if (count > 0) {
-        if (!g_no_req_since && !g_aa_req_seen)
+        if (!g_no_req_since && !g_aa_req_seen) {
             g_no_req_since = now;
+            g_discovery_tries = 0;
+            /* The initial registration can precede both the AP and the phone.
+             * Refresh once both are visible, before the next iAP probe. */
+            if (!g_wifi_fails && !g_request[0]) {
+                g_reg_next = now;
+                puts("AA_BT_DISCOVERY ticked-connected ap-ready");
+                refresh = 1;
+            }
+        }
     } else {
         g_no_req_since = 0;
         g_no_req_logged = 0;
@@ -1021,7 +1052,7 @@ static void device_list(const char* buf)
         printf("IAP_BT_DEVICES paired=%d connected=%d of them ticked=%d\n", n, connected, count);
     said_n = connected;
     said_c = count;
-    if (!aa_on_its_way())
+    if (!refresh && !aa_on_its_way())
         iap_ask(phones, count);
 }
 
@@ -1132,7 +1163,7 @@ void aa_bt_tick(void)
         g_no_req_logged = 1;
         no_req_hint = 1;
     }
-    if (g_uspp_handle >= 0 || g_worker_running || (g_aa_call >= 0 && now - g_aa_call_at < 45000))
+    if (!g_wifi_fails && (g_uspp_handle >= 0 || g_worker_running || (g_aa_call >= 0 && now - g_aa_call_at < 45000)))
         g_reg_next = now + AA_BT_RENEW_MS;
     if (g_prep.kind && now - g_prep.at > 10000) {
         const int kind = g_prep.kind;
@@ -1140,27 +1171,37 @@ void aa_bt_tick(void)
         prep_drop(kind, "no answer to its service's registration within 10 s");
     }
     /* not while bt_thread registers the iPhone's service: it would read the answers away */
-    idle = g_uspp_handle < 0 && g_iap_handle < 0 && g_iap_call < 0 && !g_request[0] && !g_prep.kind && !g_iap_due;
+    idle = !g_worker_running && (g_aa_call < 0 || now - g_aa_call_at >= 45000) &&
+           ((g_aa_dereg_call < 0 && g_aa_reg_call < 0) || now - g_reg_sent >= 3000) &&
+           g_uspp_handle < 0 && g_iap_handle < 0 && g_iap_call < 0 && !g_request[0] && !g_prep.kind && !g_iap_due;
     renew = active && (g_aa_again || (up && (waits || coming)));   /* on its way, but not there yet: it may have failed to join */
-    /* after 5 consecutive failed Wi-Fi joins: stop re-registering until a sustained session, a new phone,
-     * or a manual reconnect (the counter is reset by aa_bt_start, by a successful join, or by going quiet for 5 min) */
-    if (g_wifi_fails >= 5 && renew && !g_aa_again) {
-        if (!g_wifi_fail_at || now - g_wifi_fail_at > 300000) {
-            g_wifi_fails = 0;   /* quiet for 5 minutes: try again */
-            puts("AA_BT_WIFI_FAIL_RESET reason=timeout");
-        } else
-            renew = 0;
-    }
+    /* Stop outgoing refreshes, keep accepting real incoming requests. */
+    if (active && (g_wifi_fails >= 5 ||
+        (g_no_req_since && !g_aa_req_seen && g_discovery_tries >= 5)))
+        idle = 0;
     /* not along with the list: its answer comes before theirs, and prep_start() turns the iPhone down till they are in */
     if (idle && !do_list && (renew || !coming) && (g_aa_again || now >= g_reg_next)) {
         do_reg = 1;
         g_aa_again = 0;
-        /* after a failed Wi-Fi join, use increasing delay: 3, 6, 12, 24, 30 s */
-        if (g_wifi_fails > 0 && g_wifi_fails <= 5) {
+        /* Discovery and Wi-Fi join failures have separate counters. */
+        if (renew && g_no_req_since && !g_aa_req_seen) {
+            static const int delays[] = {3000, 6000, 12000, 24000, 30000};
+            int delay = delays[g_discovery_tries++];
+            g_reg_next = now + (delay < AA_BT_RENEW_MS ? delay : AA_BT_RENEW_MS);
+            printf("AA_BT_DISCOVERY refresh=%u/5\n", g_discovery_tries);
+        } else if (g_wifi_fails > 0 && g_wifi_fails <= 5) {
             static const int delays[] = {3000, 6000, 12000, 24000, 30000};
             g_reg_next = now + delays[g_wifi_fails - 1];
         } else
             g_reg_next = now + AA_BT_RENEW_MS;
+    }
+    /* Publish the call IDs before a pending AAW request can take the lock.
+     * Never deregister a service underneath a newly accepted request. */
+    if (do_reg) {
+        g_iap_reg_call = active ? gcf_call("%s", g_register_iap) : -1;
+        g_aa_dereg_call = renew ? gcf_call("BSS_GAP_SppUuidDeregister name='" AA_BT_SERVICE "'") : -1;   /* deregister_answer() registers it */
+        g_aa_reg_call = renew ? -1 : gcf_call(REGISTER_AA);
+        g_reg_sent = now;
     }
     pthread_mutex_unlock(&g_m);
 
@@ -1190,14 +1231,6 @@ void aa_bt_tick(void)
             g_reclaim_next = now + 20000;
         }
     }
-    if (do_reg) {
-        pthread_mutex_lock(&g_m);   /* over the calls too: an answer finds its id */
-        g_iap_reg_call = active ? gcf_call("%s", g_register_iap) : -1;
-        g_aa_dereg_call = renew ? gcf_call("BSS_GAP_SppUuidDeregister name='" AA_BT_SERVICE "'") : -1;   /* deregister_answer() registers it */
-        g_aa_reg_call = renew ? -1 : gcf_call(REGISTER_AA);
-        g_reg_sent = now;
-        pthread_mutex_unlock(&g_m);
-    }
     if (do_list)
         gcf_call("BSS_GAP_DeviceListGet");
     if (do_ticked)
@@ -1214,13 +1247,12 @@ static void deregister_answer(const char* buf)   /* aa_bt_tick()'s: registered a
         return;
     pthread_mutex_lock(&g_m);
     ours = g_aa_dereg_call >= 0 && (id == g_aa_dereg_call || id < 0);
-    if (ours)
-        g_aa_dereg_call = -1;
-    pthread_mutex_unlock(&g_m);
-    if (!ours)
+    if (!ours) {
+        pthread_mutex_unlock(&g_m);
         return;
+    }
+    g_aa_dereg_call = -1;
     call = gcf_call(REGISTER_AA);
-    pthread_mutex_lock(&g_m);
     g_aa_reg_call = call;
     if (g_renewed++ % 20 == 0)
         printf("AA_BT_SERVICE_RENEWED n=%d removed=%d\n", g_renewed, strstr(buf, "BSS_GAP_ERROR_NONE") != NULL);
@@ -1264,6 +1296,10 @@ static void connect_answer(const char* buf)
     char err[48];
     pthread_mutex_lock(&g_m);
     iap = g_iap_call >= 0 && (id == g_iap_call || ((id < 0 || g_iap_call == 0) && id != g_aa_call));
+    if (!iap && (g_aa_call < 0 || (id >= 0 && id != g_aa_call))) {
+        pthread_mutex_unlock(&g_m);
+        return;
+    }
     if (!iap)
         g_aa_call = -1;
     pthread_mutex_unlock(&g_m);
@@ -1276,6 +1312,13 @@ static void connect_answer(const char* buf)
         pthread_t tid;
         gcf_int(buf, "handle", &h);
         pthread_mutex_lock(&g_m);
+        if (h < 0 || !btlink_active() || !g_aa_hex[0] || !nbt_bt_on(AA_BT_TICK_DIR, g_aa_hex)) {
+            pthread_mutex_unlock(&g_m);
+            if (h >= 0)
+                gcf_call("BSS_USPP_Disconnect handle=%d", h);
+            puts("AA_BT_CONNECT_IGNORED invalid handle or permission revoked");
+            return;
+        }
         g_uspp_handle = h;
         pthread_mutex_unlock(&g_m);
         if (carplay_waits())
@@ -1475,7 +1518,6 @@ int aa_bt_start(unsigned short port)
     g_worker_running = 0;
     g_need_disconnect = 0;
     g_wifi_fails = 0;
-    g_wifi_fail_at = 0;
     if (pthread_create(&g_bt_thread, NULL, bt_thread, NULL) != 0) {
         pthread_mutex_unlock(&g_m);
         return -1;

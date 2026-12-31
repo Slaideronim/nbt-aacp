@@ -267,12 +267,15 @@ static int g_reboot; /* reboot.required: the picture comes back only after a reb
 static long long g_last_report;
 static char g_last_state[32];
 
+static void wifi_diag_update(void);
+
 static void report(const char* state, unsigned session)
 {
     static char last[256];
     char text[256];
     struct statvfs ram;
     FILE* f;
+    wifi_diag_update();
     if (statvfs(".", &ram) || ram.f_bavail < ram.f_blocks / 2) {   /* first: on a full disk the state could not be written */
         log_limit(".", "", 4 << 20);
         log_limit("..", "nbt-", 1 << 20);   /* /fs/ram3: nbt-cluster.log, nbt-aa-plugin.log */
@@ -1232,8 +1235,18 @@ static Child g_btlink;   /* nbt_btlink: keeps AAW SDP registered; active mode ac
 
 static long long g_link_next;   /* it may be started (again) from then on; 0 = not started yet, or ended by us */
 
-/* only while a phone is ticked for wireless: else nothing of ours is in the car's Bluetooth. Every loop calls it, the
- * wired sessions' too: a tick counts within 2 s */
+/* Advertise AAW during initial pairing with the external stick. Only
+ * local_wifi_up can enable active mode after a phone is selected. */
+static int pairing_window(int stick, int enabled, long long now)
+{
+    static long long until;
+    if (!stick)
+        until = 0;
+    else if (!until || enabled)
+        until = now + 180000;
+    return stick && now < until;
+}
+
 static void btlink_up(void)
 {
     static long long next;
@@ -1241,9 +1254,13 @@ static void btlink_up(void)
     if (!g_local_wifi || ms() < next)
         return;
     next = ms() + 2000;
-    if (wireless_off()) {
-        end(&g_btlink);
-        return;
+    {
+        const int enabled = !wireless_off();
+        const int pairing = pairing_window(g_stick_present, enabled, ms());
+        if (!enabled && (!pairing || !access(NBT_BTLINK_ACTIVE, F_OK))) {
+            end(&g_btlink);
+            return;
+        }
     }
     if (alive(&g_btlink) || ms() < g_link_next)
         return;
@@ -1864,13 +1881,10 @@ int main(int argc, char** argv)
             printf("[native] nbt_decoder not ready after its start: again with the first session\n");
     }
 
-    wifi_diag_update();
-
     /* ---- one Android Auto session per loop pass ---- */
     while (!stopping && alive(&lease)) {
         const int held = alive(&carplay);   /* started while iDrive booted, waiting for CARPLAY_HOLD: that iPhone */
         btlink_up();
-        wifi_diag_update();
         /* Optional HMI gate (file gate.mode in the runtime directory): the phone is only touched after the Android Auto
          * page in the HMI was opened, which creates /fs/ram3/nbt-aa-request (see src/idrive/aa_entry_plugin.cpp). */
         if (gate && access(HMI_REQUEST_FILE, F_OK)) {
