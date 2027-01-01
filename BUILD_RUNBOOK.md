@@ -101,7 +101,11 @@ python3 installer/simulate_car.py build/usb-release/<version>/update/UPD12345.BI
 python3 installer/test_usb_release.py          # USB pipeline on isolated filesystems (needs gcc), ~1 min
 python3 installer/test_installer_guard.py      # installer safety net (stand-in head unit), prints "all passed"
 gcc -O2 -Wall -Wextra -fsanitize=address,undefined src/srm/test_aa_service_host.c -o /tmp/tsvc && /tmp/tsvc
-bash installer/test_installer_wifi.sh          # the Wi-Fi installer scripts (not part of the USB release)
+bash installer/test_installer_wifi.sh          # the Wi-Fi installer scripts on hand-made packages (107 checks)
+python3 installer/test_wifi_package.py         # the Wi-Fi zip built, extracted and run against a simulated QNX
+python3 installer/test_abi_gate.py             # the ABI gate
+python3 installer/test_assemble_release.py     # the release assembler
+python3 installer/test_branding.py             # branding and the version display rule
 ```
 
 ## USB workflows (summary)
@@ -159,60 +163,40 @@ For exact compile commands per binary, see `scripts/build_qnx.py`.
 
 ## Wi-Fi Package (Termux)
 
-Builds a ZIP for over-the-air installation via the RTL8812BU access point and Termux on Android.
+Builds `NBT-AACP-by-Slaider-WIFI.zip` (slot B over the BMW Wi-Fi from Termux on Android) with one fail-closed command:
 
 ```bash
-# 1. Generate payload from the build output:
-cd /tmp/nbt-usb-build
-VERSION="YYYY.MM.DD-$(git rev-parse --short=8 HEAD)+CLEAN"
-python3 installer/make_payload.py "$VERSION" \
-  --built build/qnx-build-<timestamp> \
-  --pem-dir local/pem
-
-# 2. Assemble the Wi-Fi ZIP:
-ZIPDIR=/tmp/nbt-wifi-pkg
-rm -rf "$ZIPDIR" && mkdir -p "$ZIPDIR/slot" "$ZIPDIR/verify/plugin" "$ZIPDIR/verify/rt"
-cp installer/payload/slot/* "$ZIPDIR/slot/"
-echo -n "$VERSION" > "$ZIPDIR/slot/version"
-cp installer/wifi/install.sh installer/wifi/verify.sh \
-   installer/wifi/status.sh installer/wifi/README-RU.txt "$ZIPDIR/"
-# FILES.tsv: mode<TAB>filename for all 38 slot files
-python3 -c "
-import json
-m = json.load(open('installer/payload/manifest.json'))
-with open('$ZIPDIR/FILES.tsv', 'w') as f:
-    for e in m['files']:
-        if e['source'].startswith('slot/'):
-            f.write('%s\t%s\n' % (e['mode'], e['source'][5:]))
-    f.write('644\tversion\n')
-"
-# Reference files for verify.sh loader/manifest check
-cp installer/payload/plugin/* "$ZIPDIR/verify/plugin/"
-cp -r installer/payload/rt/* "$ZIPDIR/verify/rt/" 2>/dev/null || true
-cd "$ZIPDIR" && find slot/ -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
-cd "$ZIPDIR" && python3 -c "
-import zipfile, os
-with zipfile.ZipFile('/tmp/NBT-WIFI-$VERSION.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
-    for root, dirs, files in os.walk('.'):
-        for f in sorted(files):
-            zf.write(os.path.join(root, f), os.path.join(root, f).lstrip('./'))
-"
+python3 scripts/build_wifi_package.py --built build/fetched-<timestamp>           # clean HEAD (or --allow-dirty: test build)
+python3 scripts/build_wifi_package.py --built build/fetched-<timestamp> --verify build/wifi-release/NBT-AACP-by-Slaider-WIFI.zip \
+        --version <technical version>                                              # re-check a finished zip
 ```
 
-The ZIP contains: `install.sh`, `verify.sh`, `status.sh`, `README-RU.txt`, `FILES.tsv`,
-`SHA256SUMS`, `slot/` (38 files) and `verify/` (reference plugin and runtime files).
+The version comes from the payload `make_payload.py` builds (same honest version as the USB release). The zip holds
+`install.sh check.sh status.sh verify.sh logs.sh common.sh README-RU.txt FILES.tsv MANDATORY.txt SHA256SUMS`, `slot/` (38
+files), `verify/plugin/` (this build's loader and manifest plus `COMPATIBLE.tsv`, the documented compatible shared files:
+the v174 reference loader 13261 B / cksum 3286902679, manifests 1050 B / 2347461876 and 1026 B / 314588330, and this build's)
+and `verify/rt/` (the shared Wi-Fi runtime files). The scripts never write the shared loader; they stop when the car's loader
+or manifest is not on the list. The builder re-reads the finished zip, compares every file with its source, extracts it and
+runs `sha256sum -c` and `bash -n`; output is never overwritten and nothing is left on failure. The zip contains the owner's
+`slot/remote.conf`: keep it private (`*.zip` and `releases/` are ignored by git).
 
-**Always test from the extracted archive**, not from the build tree:
+Tests that EXTRACT the zip and run the packaged scripts against a simulated QNX (mock ssh + the production boot service):
+`python3 installer/test_wifi_package.py` (about 4 minutes). Hand-made edge cases: `bash installer/test_installer_wifi.sh`.
+User text: `docs/WIFI_INSTALLATION_RU.md`, `installer/wifi/README-RU.txt`.
+
+## 5. One command: the release folder
 
 ```bash
-mkdir /tmp/wifi-test && cd /tmp/wifi-test
-unzip /tmp/NBT-WIFI-<version>.zip
-sha256sum -c SHA256SUMS
-wc -l FILES.tsv   # must be 38
-ls slot/ | wc -l  # must be 38
+python3 scripts/assemble_release.py --built build/fetched-<timestamp>                    # clean HEAD: releases/<VERSION>/
+python3 scripts/assemble_release.py --built build/fetched-<timestamp> --reference-loader <13261-byte file>   # + USB/install-reference-loader/
+python3 scripts/assemble_release.py --built build/fetched-<timestamp> --allow-dirty --skip-tests             # test build only
 ```
 
-See `installer/wifi/README-RU.txt` for end-user installation instructions.
+It runs the ABI gate, both package builders, **every test suite** (about 12 minutes), builds `releases/<VERSION>/`
+(`USB/{install,update,uninstall}`, `WIFI/`, `RECOVERY/`, `DOCS/`, `SHA256SUMS`), and verifies the result again from its final
+place. It refuses a dirty tree (without `--allow-dirty`), a stale build, an ABI failure, a failing or skipped test, and any
+existing `releases/<VERSION>`; it never writes into `releases/2026.12.31` or `releases/FINAL-118acb62`. `releases/` is ignored
+by git, so the artifacts stay untracked. `DOCS/TEST_REPORT.md` and `DOCS/BUILD_PROVENANCE.md` are generated from measured data.
 
 ## Testing
 
@@ -251,17 +235,24 @@ g++ -std=c++11 -Wall -I src/idrive -I src/ssh \
 
 ## ABI Verification
 
+One automated gate, pure Python (no binutils needed; runs in the builder container, on the build host and in the dev
+container). It is part of `build_usb_release.py`, `build_wifi_package.py` and `assemble_release.py` (a build that fails it
+yields no package):
+
 ```bash
-# Inside builder container:
+python3 scripts/check_abi.py --built build/qnx-build-<timestamp>              # or --programs <dir>; add --readelf to cross-check
+```
+
+It checks every ELF in `programs/`: 32-bit Intel 80386; executables use the interpreter `/usr/lib/ldqnx.so.2`; `DT_NEEDED`
+is a subset of `libc.so.3 libm.so.2 libsocket.so.3 libusbdi.so.2 libcpp.so.4 libz.so.2`; the iDrive plugin
+`libNbtAndroidAutoMain.so` needs exactly `libAppFramework.A.so libCoreFramework.A.so libcpp-ne.so.4 libc.so.3`; the loader
+`libNbtAndroidAuto.so` needs nothing; no undefined `bmw::Parcel::Parcel(int)` (`_ZN3bmw6ParcelC1Ei`/`C2Ei`, absent on the
+F15's libCoreFramework); every mandatory binary is a non-empty ELF. The manual equivalents:
+
+```bash
 file programs/nbt_wifi programs/nbt_remote programs/libNbtAndroidAutoMain.so
-# Expected: ELF 32-bit LSB executable, Intel 80386, ... interpreter /usr/lib/ldqnx.so.2
-
 readelf -d programs/libNbtAndroidAutoMain.so | grep NEEDED
-# Expected: libAppFramework.A.so, libCoreFramework.A.so, libcpp-ne.so.4, libc.so.3
-
-# Verify no Parcel(int):
-readelf -s programs/libNbtAndroidAutoMain.so | grep ParcelC1Ei
-# Should return nothing (Parcel(int) removed in c2f409f0)
+readelf -s programs/libNbtAndroidAutoMain.so | grep ParcelC1Ei     # must print nothing
 ```
 
 ## Known Workarounds

@@ -68,70 +68,10 @@ FILES_TSV='700	native_service
 644	version'
 
 # --- Write QNX helper (sourced by mock SSH for command overrides) ---
-write_helper() {
-  cat > "$TR/bin/qnx_helper.sh" << 'HLP'
-uname() { case "$1" in -s) cat "$_SD/uname_s";; -r) cat "$_SD/uname_r";; *) cat "$_SD/uname_s";; esac; }
-id() { [[ "${1:-}" == "-u" ]] && { cat "$_SD/uid"; return; }; echo "uid=0(root) gid=0(root)"; }
-df() {
-  echo "Filesystem     1024-blocks      Used Available Capacity Mounted on"
-  echo "/dev/hd0p2       1048576    917504   $(cat "$_SD/free_kb")      88% /var/opt/hmi/data/rw"
-}
-cksum() {
-  local f="$1"
-  if [[ "$f" == "$_QF"* ]]; then
-    local orig="${f#$_QF}"
-    command cksum "$f" | awk -v p="$orig" '{print $1, $2, p}'
-  else
-    command cksum "$@"
-  fi
-}
-pidin() { if [[ -f "$_SD/pidin_output" ]]; then cat "$_SD/pidin_output"; else echo 'pidin-unavailable'; fi; }
-HLP
-}
-
-# --- Write mock SSH ---
+# --- The mock ssh and the simulated QNX commands live in installer/wifi_testkit/ (shared with test_wifi_package.py) ---
 write_mock_ssh() {
   mkdir -p "$TR/bin"
-  write_helper
-  cat > "$TR/bin/ssh" << 'SSH'
-#!/usr/bin/env bash
-C="" UH="" BG=0 CC=0 CE=0 SP=""
-a=("$@"); i=0
-while (( i < ${#a[@]} )); do
-  case "${a[i]}" in
-    -S) SP="${a[i+1]}"; ((i+=2));;
-    -O) case "${a[i+1]}" in check) CC=1;; exit) CE=1;; esac; ((i+=2));;
-    -p|-o) ((i+=2));; -fNT) BG=1; ((++i));; -T) ((++i));; -*) ((++i));;
-    *) if [[ -z $UH ]]; then UH="${a[i]}"; else C="${a[i]}"; fi; ((++i));;
-  esac
-done
-SD="${MOCK_STATE_DIR:-/tmp/nbt-mock-state}"
-(( BG )) && { mkdir -p "$(dirname "$SP")"; touch "$SP"; exit 0; }
-(( CC )) && { [[ -f "$SP" ]] && exit 0 || exit 1; }
-(( CE )) && { rm -f "$SP" 2>/dev/null; exit 0; }
-# Pattern-based failure: if fail_on_pattern is set and command matches, fail
-if [[ -f "$SD/fail_on_pattern" ]]; then
-  pat=$(cat "$SD/fail_on_pattern")
-  if [[ -n "$pat" && -n "$C" ]] && echo "$C" | grep -qE "$pat"; then
-    exit 255
-  fi
-fi
-# Count-based failure
-if [[ -f "$SD/fail_after" ]]; then
-  mx=$(cat "$SD/fail_after"); ct=$(cat "$SD/call_count" 2>/dev/null || echo 0); ((ct++))
-  echo "$ct" > "$SD/call_count"
-  (( mx > 0 && ct > mx )) && exit 255
-fi
-eu=$(cat "$SD/expected_user" 2>/dev/null || echo admin)
-[[ "${UH%%@*}" == "$eu" ]] || { echo "Permission denied" >&2; exit 1; }
-[[ -z $C ]] && exit 0
-QF=$(cat "$SD/qnx_root")
-mc="${C//\/var\/opt\/hmi\/data\/rw/${QF}\/var\/opt\/hmi\/data\/rw}"
-mc="${mc//\/fs\/ram3/${QF}\/fs\/ram3}"
-export _QF="$QF" _SD="$SD"
-HLP="$(dirname "$0")/qnx_helper.sh"
-exec bash -c "source '$HLP'; $mc" 2>&1
-SSH
+  cp "$SCRIPT_DIR/wifi_testkit/ssh" "$SCRIPT_DIR/wifi_testkit/qnx_helper.sh" "$TR/bin/"
   chmod +x "$TR/bin/ssh"
 }
 
@@ -155,7 +95,11 @@ setup_qnx() {
 setup_pkg() {
   rm -rf "$PKG"
   mkdir -p "$PKG/slot" "$PKG/verify/plugin" "$PKG/verify/rt/wifi-firmware"
-  cp "$WIFI_DIR/install.sh" "$WIFI_DIR/verify.sh" "$WIFI_DIR/status.sh" "$PKG/"
+  cp "$WIFI_DIR/install.sh" "$WIFI_DIR/verify.sh" "$WIFI_DIR/status.sh" "$WIFI_DIR/check.sh" "$WIFI_DIR/logs.sh" \
+     "$WIFI_DIR/common.sh" "$PKG/"
+  printf '%s\n' native_service oneplus_native nbt_knob nbt_hwvideo decode_runner nbt_cluster nbt_remote accessory_window \
+     fifo_http boot.sh libNbtAndroidAutoMain.so nbt_reset nbt_hmi_peek nbt_decoder nbt_carplay nbt_keygen dropbear \
+     sftp-server nbt_wifi nbt_iapgate nbt_btlink libnbt_a2i_shim.so > "$PKG/MANDATORY.txt"
   echo "$FILES_TSV" > "$PKG/FILES.tsv"
   while IFS=$'\t' read -r mode name; do
     echo "BIN_${name}_v2" > "$PKG/slot/$name"
@@ -166,6 +110,11 @@ setup_pkg() {
   cp "$QR$PP/wifi.conf.default" "$PKG/verify/rt/"
   cp "$QR$PP/wifi-firmware/rtl8821aufw.bin" "$PKG/verify/rt/wifi-firmware/"
   cp "$QR$PP/wifi-firmware/rtw8822b_fw.bin" "$PKG/verify/rt/wifi-firmware/"
+  # the documented compatible shared files (the package's own reference copies are the mock car's)
+  local s z
+  { read -r s z _ < <(cksum "$PKG/verify/plugin/libNbtAndroidAuto.so"); printf 'loader\t%s\t%s\tmock loader\n' "$z" "$s"
+    read -r s z _ < <(cksum "$PKG/verify/plugin/NbtAndroidAuto.manifest"); printf 'manifest\t%s\t%s\tmock manifest\n' "$z" "$s"
+    printf 'loader\t13261\t3286902679\tv174 reference\n'; } > "$PKG/verify/plugin/COMPATIBLE.tsv"
   (cd "$PKG" && find slot/ -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 }
 
@@ -522,6 +471,111 @@ rc=0; out=$(PATH="$TR/bin:$ORIG_PATH" MOCK_STATE_DIR="$sd" NBT_SSH_USER=admin \
   bash -c 'cd "$1" && bash verify.sh' _ "$PKG" 2>&1) || rc=$?
 check "$((rc==0))" "succeeds when native_service running"
 check "$(echo "$out" | grep -c 'SLOT B PROVEN: yes')" "reports proven"
+
+# --- Phase A additions: no hardcoded Slot A version, compatible-loader list, check.sh, logs.sh, QNX command hygiene ---
+
+run_script() {   # run_script <script> [stdin]
+  local sd; sd=$(setup_state)
+  PATH="$TR/bin:$ORIG_PATH" MOCK_STATE_DIR="$sd" NBT_SSH_USER="${NBT_SSH_USER:-admin}" \
+    bash -c 'cd "$1" && echo "$3" | bash "$2"' _ "$PKG" "$1" "${2-}" 2>&1 || return $?
+}
+car_snapshot() { (cd "$QR" && find . -type f -o -type l | LC_ALL=C sort | xargs -r cksum 2>/dev/null | cksum); }
+
+echo "Test 41: any Slot A version is accepted (none is hardcoded); baseline recorded; later change is caught"
+reset; echo 'some-other-A-version-1.2.3' > "$QR$PP/slot-a/version"
+out=$(run_install 2>&1) || true
+check "$(echo "$out" | grep -c 'QUEUED OK')" "install with a Slot A that is not v174"
+t41=0; [[ "$(cat "$PKG/.slot-a-baseline" 2>/dev/null)" == 'some-other-A-version-1.2.3' ]] && t41=1
+check "$t41" "Slot A version recorded locally"
+setup_verify_ready; touch "$QR$PP/slot-b/proven"; echo 'changed-A' > "$QR$PP/slot-a/version"
+rc=0; out=$(run_verify 2>&1) || rc=$?
+check "$((rc!=0))" "verify.sh fails: Slot A differs from the recorded baseline"
+echo 'some-other-A-version-1.2.3' > "$QR$PP/slot-a/version"
+rc=0; out=$(run_verify 2>&1) || rc=$?
+check "$((rc==0))" "verify.sh passes with Slot A unchanged"
+check "$([[ $(cat "$WIFI_DIR"/*.sh | grep -c '2026\.12\.2[0-9]\|f564d09d') == 0 ]] && echo 1 || echo 0)" "no old version string hardcoded in the scripts"
+
+echo "Test 42: compatible loader list: a listed second loader passes, an unlisted one stops and is never replaced"
+reset
+echo "ALTERNATIVE_LOADER_BYTES" > "$TR/alt.so"; read -r s z _ < <(cksum "$TR/alt.so")
+printf 'loader\t%s\t%s\tdocumented alternative\n' "$z" "$s" >> "$PKG/verify/plugin/COMPATIBLE.tsv"
+cp "$TR/alt.so" "$QR$LP/libNbtAndroidAuto.so"
+(cd "$PKG" && find slot/ verify/ -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+out=$(run_install 2>&1) || true
+check "$(echo "$out" | grep -c 'QUEUED OK')" "listed alternative loader accepted"
+check "$(echo "$out" | grep -c 'documented alternative')" "says which documented loader it found"
+reset; echo "UNLISTED" > "$QR$LP/libNbtAndroidAuto.so"; before=$(cksum < "$QR$LP/libNbtAndroidAuto.so")
+rc=0; out=$(run_install 2>&1) || rc=$?
+check "$((rc!=0))" "unlisted loader stops the install"
+check "$(echo "$out" | grep -ci 'compatible list')" "explains the compatible list"
+check "$([[ "$(cksum < "$QR$LP/libNbtAndroidAuto.so")" == "$before" ]] && echo 1 || echo 0)" "car loader untouched"
+reset; echo "UNLISTED" > "$QR$LP/NbtAndroidAuto.manifest"
+rc=0; out=$(run_install 2>&1) || rc=$?
+check "$((rc!=0))" "unlisted manifest stops the install"
+
+echo "Test 44: check.sh is read-only and reports READY / NOT READY"
+reset; snap=$(car_snapshot)
+rc=0; out=$(run_script check.sh 2>&1) || rc=$?
+check "$((rc==0))" "check.sh READY on a good car"
+check "$(echo "$out" | grep -c 'READY: install.sh')" "says READY"
+check "$([[ "$(car_snapshot)" == "$snap" ]] && echo 1 || echo 0)" "check.sh changed nothing on the car"
+reset; command printf 'running=b\nselected=b' > "$QR$IP"; echo b > "$QR$PP/slot"
+rc=0; out=$(run_script check.sh 2>&1) || rc=$?
+check "$((rc!=0))" "check.sh NOT READY while Slot B runs"
+reset; mkdir -p "$QR$UP"
+rc=0; out=$(run_script check.sh 2>&1) || rc=$?
+check "$((rc!=0))" "check.sh NOT READY with a pending update directory"
+reset; echo "UNLISTED" > "$QR$LP/libNbtAndroidAuto.so"
+rc=0; out=$(run_script check.sh 2>&1) || rc=$?
+check "$((rc!=0))" "check.sh NOT READY with an unlisted loader"
+reset; MOCK_UID='1000'
+rc=0; out=$(run_script check.sh 2>&1) || rc=$?
+check "$((rc!=0))" "check.sh NOT READY when not root"
+reset; MOCK_UID=$' 0\r\n'
+rc=0; out=$(run_script check.sh 2>&1) || rc=$?
+check "$((rc==0))" "check.sh accepts id -u with leading blank and CRLF"
+
+echo "Test 45: logs.sh is read-only, redacts secrets, never reads remote.conf or keys"
+reset; mkdir -p "$QR$PP/logs"
+printf 'start ok\nwifi password=Hunter2Secret\nnbt token: abc123\n' > "$QR$PP/logs/session1.log"
+echo 'owner-credential-xyz' > "$QR$PP/slot-b/remote.conf"
+snap=$(car_snapshot)
+rc=0; out=$(NBT_LOGS_OUT="$TR/logs-out.txt" run_script logs.sh 2>&1) || rc=$?
+check "$((rc==0))" "logs.sh succeeds"
+check "$([[ -s "$TR/logs-out.txt" ]] && echo 1 || echo 0)" "log file written"
+check "$(grep -c 'start ok' "$TR/logs-out.txt")" "includes the session log"
+check "$([[ $(grep -c 'Hunter2Secret\|abc123\|owner-credential' "$TR/logs-out.txt") == 0 ]] && echo 1 || echo 0)" "secrets redacted"
+check "$([[ $(stat -c %a "$TR/logs-out.txt") == 600 ]] && echo 1 || echo 0)" "file mode 600"
+check "$([[ $(grep -c 'remote.conf\|key.pem\|cert.pem' "$TR/mock-state/commands.log") == 0 ]] && echo 1 || echo 0)" "no command read remote.conf or keys"
+check "$([[ "$(car_snapshot)" == "$snap" ]] && echo 1 || echo 0)" "logs.sh changed nothing on the car"
+
+echo "Test 46: QNX hygiene: no printf/sync/awk/wc/tr/sed/mapfile on the car, in any script"
+reset; run_install >/dev/null 2>&1 || true
+cat "$TR/mock-state/commands.log" > "$TR/all-cmds.txt"
+setup_verify_ready; touch "$QR$PP/slot-b/proven"; run_verify >/dev/null 2>&1 || true; cat "$TR/mock-state/commands.log" >> "$TR/all-cmds.txt"
+run_script status.sh >/dev/null 2>&1 || true; cat "$TR/mock-state/commands.log" >> "$TR/all-cmds.txt"
+run_script check.sh >/dev/null 2>&1 || true; cat "$TR/mock-state/commands.log" >> "$TR/all-cmds.txt"
+NBT_LOGS_OUT="$TR/l2.txt" run_script logs.sh >/dev/null 2>&1 || true; cat "$TR/mock-state/commands.log" >> "$TR/all-cmds.txt"
+check "$([[ -s "$TR/all-cmds.txt" ]] && echo 1 || echo 0)" "remote commands were recorded"
+check "$([[ $(grep -cwE 'printf|sync|awk|wc|tr|sed|mapfile|xargs' "$TR/all-cmds.txt") == 0 ]] && echo 1 || echo 0)" "no forbidden remote command"
+check "$([[ $(grep -c 'reboot\|shutdown\|rm \|rmdir' "$TR/all-cmds.txt") == 0 ]] && echo 1 || echo 0)" "no reboot and no delete on the car"
+
+echo "Test 47: zero-length mandatory file with a matching SHA256SUMS is refused"
+reset; : > "$PKG/slot/nbt_knob"
+(cd "$PKG" && find slot/ verify/ -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+rc=0; out=$(run_install 2>&1) || rc=$?
+check "$((rc!=0))" "install refuses"
+check "$(echo "$out" | grep -c 'nbt_knob')" "names the file"
+
+echo "Test 48: tampered script/list in the package is caught before anything runs"
+for f in common.sh FILES.tsv MANDATORY.txt verify/plugin/COMPATIBLE.tsv; do
+  reset; (cd "$PKG" && find . -type f ! -name SHA256SUMS | sed 's#^\./##' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+  echo '# tampered' >> "$PKG/$f"
+  rc=0; out=$(run_install 2>&1) || rc=$?
+  check "$((rc!=0))" "tampered $f stops install.sh"
+  rc=0; out=$(run_script check.sh 2>&1) || rc=$?
+  check "$((rc!=0))" "tampered $f stops check.sh"
+done
 
 echo ""
 echo "==============================="

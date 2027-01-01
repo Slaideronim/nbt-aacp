@@ -12,7 +12,9 @@ P=$ROOT/NbtAndroidAutoRT
 U=$ROOT/NbtAndroidAutoUpdate
 L=$ROOT/Plugins/NbtAndroidAuto
 INFO=/fs/ram3/nbt-aa-slot-info
-A_VERSION='2026.12.27.174-f564d09d+CLEAN'
+A_VERSION=''      # Slot A's version as found at the start: whatever it is, it must not change (no version is hardcoded)
+LOADER_CK=''
+MANIFEST_CK=''
 [[ -s slot/version ]] || { echo 'STOP: slot/version not found in package'; exit 1; }
 B_VERSION=$(cat slot/version)
 [[ -n $B_VERSION ]] || { echo 'STOP: slot/version is empty'; exit 1; }
@@ -45,6 +47,9 @@ for cmd in ssh sha256sum cmp awk sort diff mktemp cut tr; do
 done
 
 sha256sum -c SHA256SUMS --quiet || die 'Local package integrity check failed'
+[[ -f common.sh ]] || die 'common.sh not found in package'
+. ./common.sh
+pkg_check
 
 mapfile -t FILES < FILES.tsv
 (( ${#FILES[@]} == 38 )) || die "Expected 38 slot files, got ${#FILES[@]}"
@@ -75,7 +80,10 @@ check_a() {
   fi
   [[ $state == $'running=a\nselected=a' ]] || die "Expected running=a and selected=a; got: $state"
   [[ $(get "cat '$P/slot'") == a ]] || die 'Slot selection file is not A'
-  [[ $(get "cat '$P/slot-a/version'") == "$A_VERSION" ]] || die 'Slot A is not the expected v174'
+  local av
+  av=$(get "cat '$P/slot-a/version'" | tr -d '\r')
+  [[ -n $av ]] || die 'Slot A has no version file: this is not a car with an existing Slot A'
+  if [[ -z $A_VERSION ]]; then A_VERSION=$av; elif [[ $av != "$A_VERSION" ]]; then die 'Slot A changed during the installation'; fi
   get "test ! -e '$U' && test ! -L '$U'" || die 'Existing update staging found; will not overwrite it'
 }
 
@@ -90,15 +98,29 @@ uid=$(get 'id -u' | tr -d ' \t\r\n')
 
 check_a
 
-same "$L/libNbtAndroidAuto.so" verify/plugin/libNbtAndroidAuto.so || die 'Shared loader differs from expected'
-same "$L/NbtAndroidAuto.manifest" verify/plugin/NbtAndroidAuto.manifest || die 'Shared manifest differs from expected'
+# The shared loader and manifest are never replaced. They must be one of the documented compatible ones
+# (verify/plugin/COMPATIBLE.tsv), and must not change while this script runs.
+shared_check() {
+  local line
+  line=$(get "cksum '$L/libNbtAndroidAuto.so'") || die 'Cannot read the shared loader'
+  ck_split "$line" || die "Cannot read the shared loader checksum: $line"
+  compat_ok loader "$CK_SIZE" "$CK_SUM" || die "Shared loader differs from the compatible list (${CK_SIZE} bytes, cksum ${CK_SUM}); it is never replaced here"
+  if [[ -z $LOADER_CK ]]; then LOADER_CK="$CK_SIZE/$CK_SUM"; echo "  Loader: $COMPAT_DESC"; \
+  elif [[ $LOADER_CK != "$CK_SIZE/$CK_SUM" ]]; then die 'Loader changed during transfer'; fi
+  line=$(get "cksum '$L/NbtAndroidAuto.manifest'") || die 'Cannot read the shared manifest'
+  ck_split "$line" || die "Cannot read the shared manifest checksum: $line"
+  compat_ok manifest "$CK_SIZE" "$CK_SUM" || die "Shared manifest differs from the compatible list (${CK_SIZE} bytes, cksum ${CK_SUM})"
+  if [[ -z $MANIFEST_CK ]]; then MANIFEST_CK="$CK_SIZE/$CK_SUM"; echo "  Manifest: $COMPAT_DESC"; \
+  elif [[ $MANIFEST_CK != "$CK_SIZE/$CK_SUM" ]]; then die 'Manifest changed during transfer'; fi
+}
+shared_check
 for f in wifi.conf.default wifi-firmware/rtl8821aufw.bin wifi-firmware/rtw8822b_fw.bin; do
   same "$P/$f" "verify/rt/$f" || die "Shared runtime file differs: $f"
 done
 
 free=$(get "df -kP '$ROOT'" | awk 'NR==2 {print $4}')
 [[ $free =~ ^[0-9]+$ ]] && (( free >= 65536 )) || die 'Less than 64 MiB free on target filesystem'
-echo "Free space: ${free} KiB. Slot A, loader, manifest and Wi-Fi files verified."
+echo "Free space: ${free} KiB. Slot A (${A_VERSION}), loader, manifest and Wi-Fi files verified."
 
 echo '[2/5] Transfer 38 files over Wi-Fi'
 get "umask 077; mkdir '$STAGE' && mkdir '$STAGE/slot' && chmod 755 '$STAGE/slot'" \
@@ -128,8 +150,7 @@ for row in "${FILES[@]}"; do
 done
 
 check_a
-same "$L/libNbtAndroidAuto.so" verify/plugin/libNbtAndroidAuto.so || die 'Loader changed during transfer'
-same "$L/NbtAndroidAuto.manifest" verify/plugin/NbtAndroidAuto.manifest || die 'Manifest changed during transfer'
+shared_check
 echo 'PASS: 38/38 byte-identical. Slot A running, shared loader unchanged.'
 
 echo '[4/5] Confirm activation'
@@ -190,6 +211,7 @@ ver=$(get "cat '$U/slot/version'" | tr -d '\r')
 slot_count=$(get "ls -1 '$U/slot'" | wc -l)
 (( slot_count >= 38 )) || die "Published staging has $slot_count files, expected 38"
 
+echo "$A_VERSION" > .slot-a-baseline     # local: verify.sh checks that Slot A is unchanged after the reboot
 echo ''
 echo 'QUEUED OK: install b'
 echo "Version: $B_VERSION"

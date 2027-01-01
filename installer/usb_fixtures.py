@@ -53,6 +53,54 @@ def make_loader(names=None, extra=b''):
     return bytes(header) + phdr + dynamic + strings
 
 
+def make_elf(kind='exec', needed=('libc.so.3',), interp='/usr/lib/ldqnx.so.2', undef=(), machine=3, tag=b''):
+    """A minimal valid 32-bit x86 ELF the ABI gate (scripts/check_abi.py) parses like a real one: optional PT_INTERP, a
+    PT_LOAD for the whole file, PT_DYNAMIC with DT_NEEDED entries, and .dynsym/.dynstr sections naming undefined symbols.
+    kind: 'exec' (ET_EXEC) or 'dyn' (ET_DYN). tag: extra bytes so that different stand-ins differ."""
+    strs = b'\0'
+    def add(text):
+        nonlocal strs
+        off = len(strs)
+        strs += text.encode() + b'\0'
+        return off
+    need_offs = [add(n) for n in needed]
+    sym_offs = [add(n) for n in undef]
+    interp_b = (interp.encode() + b'\0') if interp else b''
+    nph = (1 if interp_b else 0) + 2
+    off = 52 + 32 * nph
+    interp_off = off
+    off += len(interp_b)
+    dyn_off = off
+    dyn = b''.join(struct.pack('<iI', 1, o) for o in need_offs)
+    str_va = 0                                   # patched below: DT_STRTAB is a vaddr == file offset (PT_LOAD maps 1:1)
+    dyn_len = len(dyn) + 8 * 3
+    off += dyn_len
+    str_off = off
+    off += len(strs)
+    sym_off = (off + 3) & ~3
+    syms = struct.pack('<IIIBBH', 0, 0, 0, 0, 0, 0) + b''.join(struct.pack('<IIIBBH', o, 0, 0, 0x12, 0, 0) for o in sym_offs)
+    off = sym_off + len(syms)
+    body_end = off
+    sh_off = (body_end + len(tag) + 3) & ~3
+    dyn += struct.pack('<iI', 5, str_off) + struct.pack('<iI', 10, len(strs)) + struct.pack('<iI', 0, 0)
+    hdr = bytearray(52)
+    hdr[0:4] = b'\x7fELF'
+    hdr[4], hdr[5], hdr[6] = 1, 1, 1
+    struct.pack_into('<HHIIIIIHHHHHH', hdr, 16, 2 if kind == 'exec' else 3, machine, 1, 0, 52, sh_off, 0, 52, 32, nph, 40, 3, 0)
+    phs = b''
+    if interp_b:
+        phs += struct.pack('<IIIIIIII', 3, interp_off, interp_off, interp_off, len(interp_b), len(interp_b), 4, 1)
+    phs += struct.pack('<IIIIIIII', 1, 0, 0, 0, body_end, body_end, 5, 4096)
+    phs += struct.pack('<IIIIIIII', 2, dyn_off, dyn_off, dyn_off, dyn_len, dyn_len, 6, 4)
+    img = bytes(hdr) + phs + interp_b + dyn + strs
+    img += b'\0' * (sym_off - len(img)) + syms + tag
+    img += b'\0' * (sh_off - len(img))
+    sh = struct.pack('<IIIIIIIIII', *([0] * 10))
+    sh += struct.pack('<IIIIIIIIII', 0, 11, 2, 0, sym_off, len(syms), 2, 1, 4, 16)      # .dynsym, link -> section 2
+    sh += struct.pack('<IIIIIIIIII', 0, 3, 2, 0, str_off, len(strs), 0, 0, 1, 0)        # .dynstr
+    return img + sh
+
+
 MANIFEST_XML = (b'<?xml version="1.0" encoding="UTF-8"?>\n<plugin>\n  <name>NbtAndroidAuto</name>\n'
                 b'  <file>{pluginDir}/libNbtAndroidAuto.so</file>\n  <DescFile>/fs/ram3/nbt-aa-slot/NbtAndroidAuto.xml'
                 b'</DescFile>\n</plugin>\n')
@@ -76,6 +124,15 @@ def make_sources(root, skip=()):
             path.parent.mkdir(parents=True, exist_ok=True)
             if name == 'libNbtAndroidAuto.so':
                 body = make_loader()
+            elif origin == 'programs' and mode in ('700', '755') and not name.endswith(('.LICENSE', '.LICENCE')):
+                tag = det_bytes(name)
+                if name == 'libNbtAndroidAutoMain.so':
+                    body = make_elf('dyn', ('libAppFramework.A.so', 'libCoreFramework.A.so', 'libcpp-ne.so.4', 'libc.so.3'),
+                                    None, ('_ZN3bmw6ParcelC1Eb',), tag=tag)
+                elif name.endswith('.so'):
+                    body = make_elf('dyn', ('libc.so.3',), None, tag=tag)
+                else:
+                    body = make_elf('exec', ('libsocket.so.3', 'libc.so.3'), tag=tag)
             elif name == 'NbtAndroidAuto.manifest':
                 body = MANIFEST_XML
             elif name.endswith('.sh'):

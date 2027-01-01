@@ -147,7 +147,16 @@ Wireless AA functionality **not verified on the car** — vehicle test pending.
 ## Wi-Fi installation
 
 Wi-Fi installer (`installer/wifi/`) delivers a Termux-compatible ZIP for over-the-air updates
-via the RTL8812BU access point. Confirmed working on the car (2026-12-31, Slot B, 38/38 files).
+via the RTL8812BU access point. An earlier version of these scripts was reported working on the car (2026-12-31, Slot B,
+38/38 files); the scripts changed since (compatible-loader list, no hardcoded Slot A version, `check.sh`, `logs.sh`,
+`common.sh`), so the current ones are **VEHICLE VALIDATION PENDING**.
+
+Build it with `python3 scripts/build_wifi_package.py --built <build folder>` (fail-closed; version from the payload; output
+`NBT-AACP-by-Slaider-WIFI.zip`, never overwritten). `installer/test_wifi_package.py` extracts the zip and runs the packaged
+scripts against a simulated QNX (mock ssh + the production boot service); `installer/test_installer_wifi.sh` keeps the
+hand-made edge cases. The shared loader/manifest on the car is never replaced: the scripts compare size and cksum with
+`verify/plugin/COMPATIBLE.tsv` (v174 reference 13261 / 3286902679, manifests 1050 / 2347461876 and 1026 / 314588330, and
+this build's own) and stop when the car's is not listed.
 
 **Mandatory regression requirements for all Wi-Fi releases:**
 
@@ -169,7 +178,18 @@ via the RTL8812BU access point. Confirmed working on the car (2026-12-31, Slot B
 coreutils, bash, Python, readelf, nm, or sha256sum on the car. Complex processing (SHA-256,
 normalization) runs on the Termux side.
 
-## ABI verification
+## Release folder (one command) and ABI gate
+
+```bash
+python3 scripts/assemble_release.py --built build/fetched-<timestamp>      # releases/<VERSION>/: USB, WIFI, RECOVERY, DOCS, SHA256SUMS
+python3 scripts/check_abi.py --built build/fetched-<timestamp>              # the ABI gate alone (pure Python; --readelf to cross-check)
+```
+
+`assemble_release.py` runs the ABI gate, both package builders, every test suite and the final re-verification; it refuses a
+dirty tree, a stale build and any existing `releases/<VERSION>` (`releases/` is git-ignored: artifacts stay untracked). The
+ABI gate is also inside `build_usb_release.py` and `build_wifi_package.py`.
+
+## ABI verification (manual equivalents of `scripts/check_abi.py`)
 
 ```bash
 readelf -s programs/libNbtAndroidAutoMain.so | grep ParcelC1Ei

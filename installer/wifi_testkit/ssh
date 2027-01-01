@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+C="" UH="" BG=0 CC=0 CE=0 SP=""
+a=("$@"); i=0
+while (( i < ${#a[@]} )); do
+  case "${a[i]}" in
+    -S) SP="${a[i+1]}"; ((i+=2));;
+    -O) case "${a[i+1]}" in check) CC=1;; exit) CE=1;; esac; ((i+=2));;
+    -p|-o) ((i+=2));; -fNT) BG=1; ((++i));; -T) ((++i));; -*) ((++i));;
+    *) if [[ -z $UH ]]; then UH="${a[i]}"; else C="${a[i]}"; fi; ((++i));;
+  esac
+done
+SD="${MOCK_STATE_DIR:-/tmp/nbt-mock-state}"
+(( BG )) && { mkdir -p "$(dirname "$SP")"; touch "$SP"; exit 0; }
+(( CC )) && { [[ -f "$SP" ]] && exit 0 || exit 1; }
+(( CE )) && { rm -f "$SP" 2>/dev/null; exit 0; }
+# Pattern-based failure: if fail_on_pattern is set and command matches, fail
+if [[ -f "$SD/fail_on_pattern" ]]; then
+  pat=$(cat "$SD/fail_on_pattern")
+  if [[ -n "$pat" && -n "$C" ]] && echo "$C" | grep -qE "$pat"; then
+    exit 255
+  fi
+fi
+# Count-based failure
+if [[ -f "$SD/fail_after" ]]; then
+  mx=$(cat "$SD/fail_after"); ct=$(cat "$SD/call_count" 2>/dev/null || echo 0); ((ct++))
+  echo "$ct" > "$SD/call_count"
+  (( mx > 0 && ct > mx )) && exit 255
+fi
+eu=$(cat "$SD/expected_user" 2>/dev/null || echo admin)
+[[ "${UH%%@*}" == "$eu" ]] || { echo "Permission denied" >&2; exit 1; }
+[[ -z $C ]] && exit 0
+echo "$C" >> "$SD/commands.log"
+QF=$(cat "$SD/qnx_root")
+mc="${C//\/var\/opt\/hmi\/data\/rw/${QF}\/var\/opt\/hmi\/data\/rw}"
+mc="${mc//\/fs\/ram3/${QF}\/fs\/ram3}"
+export _QF="$QF" _SD="$SD"
+HLP="$(dirname "$0")/qnx_helper.sh"
+exec bash -c "source '$HLP'; $mc" 2>&1

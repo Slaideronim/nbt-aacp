@@ -949,12 +949,12 @@ class TestCli(unittest.TestCase):
         self.assertEqual(list(Path(drive).iterdir()), [])
 
 
-class TestReleaseEntryPoint(unittest.TestCase):
+class EntryPointFixture:
     """scripts/build_usb_release.py end to end, in a throw-away git repository made of this checkout's own installer,
     scripts and src (and the owner-local files from local/): stand-in binaries as the build output, everything else
     real (make_payload.py, the installer's gate, the independent verifier, the boot service smoke run)."""
 
-    TRACKED = ('installer', 'scripts', 'src', '.gitattributes', 'VERSION')
+    TRACKED = ('installer', 'scripts', 'src', '.gitattributes', 'VERSION', 'docs')
 
     @classmethod
     def setUpClass(cls):
@@ -1007,6 +1007,9 @@ class TestReleaseEntryPoint(unittest.TestCase):
         out = self.outdir(repo)
         self.assertEqual([p.name for p in out.iterdir()] if out.exists() else [], [], 'no partial or final output')
 
+
+
+class TestReleaseEntryPoint(EntryPointFixture, unittest.TestCase):
     def test_clean_tree_builds_verifies_and_is_reproducible(self):
         repo, build = self.repo()
         r = self.run_release(repo, build)

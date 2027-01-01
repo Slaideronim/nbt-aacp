@@ -133,6 +133,9 @@ def check_build_folder(built):
                     problems.append('the build staged a different src/%s than the checkout has (stale build?)' % rel)
     if compared < 100 and staged.is_dir():
         problems.append('only %d staged source files could be compared with the checkout' % compared)
+    import check_abi            # the ABI gate: i386 ELF, ldqnx interpreter, DT_NEEDED set, no Parcel(int)
+    abi_problems, _rows = check_abi.check_programs(built / 'programs')
+    problems += ['ABI gate: %s' % p for p in abi_problems]
     if problems:
         raise ReleaseError('build folder %s is not usable:\n  %s' % (built, '\n  '.join(problems[:20])))
     return compared

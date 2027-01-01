@@ -45,3 +45,11 @@ Next: S2 independent verification of Stage 1 -> commit Stage 1 checkpoint -> Sta
 - Compile check (vmhost docker, own container, incremental: build_remote.py + qcc aa_entry_plugin.cpp only, build/inc): OK. Full clean build still needed at integration.
 - Open: Route tab uses online OSM tiles + OSRM (functional, allowlisted); Updates log line "Package <technical>" (update.hpp) and installer GUI strings not touched.
 ## STAGE 2 COMMITTED 43c9ea38. Next: final integration (clean build from clean HEAD, USB+WiFi pkgs, releases/<ver>/)
+
+## Final integration, phase A (tooling; uncommitted)
+- installer/wifi: new check.sh, logs.sh, common.sh; install/verify/status use COMPATIBLE.tsv (size+cksum list; shared loader never replaced), no hardcoded Slot A version (baseline .slot-a-baseline), MANDATORY.txt (22) gate. README-RU updated.
+- scripts/build_wifi_package.py (fail-closed, verify_wifi_zip, --verify); installer/test_wifi_package.py (14 tests: zip extracted, scripts run vs mock QNX + real boot service; historic-5, tamper, guards). installer/wifi_testkit/ shared mock ssh.
+- scripts/check_abi.py (pure Python ELF gate, --readelf cross-check) wired into build_usb_release.check_build_folder (=> usb, wifi, assemble); installer/test_abi_gate.py (10). usb_fixtures.make_elf.
+- scripts/assemble_release.py + installer/test_assemble_release.py (6): releases/<VERSION>/ USB, WIFI, RECOVERY, DOCS, SHA256SUMS; refuses dirty/stale/ABI/test failure/existing folder. releases/ is git-ignored => artifacts untracked.
+- Docs: WIFI_INSTALLATION_RU.md, RECOVERY-RU.md, RELEASE_NOTES_RU.md new; manual, BUILD_RUNBOOK, AGENTS.md, USB_INSTALLATION_RU updated.
+- Real run: build #4 (worktree, EXIT=0) -> check_abi OK (27 ELF) -> assemble_release --allow-dirty with ALL suites: 534 passed 0 failed 0 skipped -> /tmp/nbt-rel-test (test build, 2027.01.01-TEST-DIRTY-84f022dd). Loader 14488 B.

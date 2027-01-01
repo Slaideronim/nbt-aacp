@@ -15,6 +15,9 @@ INFO=/fs/ram3/nbt-aa-slot-info
 [[ -s slot/version ]] || { echo 'STOP: slot/version not found in package'; exit 1; }
 [[ -f FILES.tsv ]] || { echo 'STOP: FILES.tsv not found in package'; exit 1; }
 sha256sum -c SHA256SUMS --quiet || { echo 'STOP: Local package integrity check failed'; exit 1; }
+[[ -f common.sh ]] || { echo 'STOP: common.sh not found in package'; exit 1; }
+. ./common.sh
+pkg_check
 
 echo "NBT AACP Status Check (read-only)"
 echo "Connecting to $USER_NAME@$HOST:$PORT ..."

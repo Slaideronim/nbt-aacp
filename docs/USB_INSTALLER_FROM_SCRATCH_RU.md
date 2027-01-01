@@ -255,6 +255,31 @@ python3 installer/verify_usb_package.py <папка>/clean-install-reference-loa
 `MAKE-PAYLOAD-LOG.txt`. Вручную (не для релиза): `python3 installer/nbt_aa_installer.py --cli install --method usb
 --usb-workflow clean|update --drive <папка>`. Без `--usb-workflow` USB-установка отклоняется.
 
+### Wi-Fi-пакет, проверка ABI и папка релиза одной командой
+
+```bash
+python3 scripts/check_abi.py --built build/fetched-<время>                 # ABI: i386, ldqnx, DT_NEEDED, нет Parcel(int); --readelf для сверки
+python3 scripts/build_wifi_package.py --built build/fetched-<время>        # build/wifi-release/NBT-AACP-by-Slaider-WIFI.zip
+python3 scripts/assemble_release.py --built build/fetched-<время>          # releases/<VERSION>/: USB, WIFI, RECOVERY, DOCS, SHA256SUMS
+```
+
+- **Проверка ABI** (`scripts/check_abi.py`, чистый Python, binutils не нужен: работает в контейнере сборки, на хосте и в контейнере
+  разработки) входит в `build_usb_release.py`, `build_wifi_package.py` и `assemble_release.py`: сборка, не прошедшая её, не даёт
+  пакетов. Проверяется: ELF 32 бита, Intel 80386; интерпретатор `/usr/lib/ldqnx.so.2`; `DT_NEEDED` только из `libc.so.3 libm.so.2
+  libsocket.so.3 libusbdi.so.2 libcpp.so.4 libz.so.2`; `libNbtAndroidAutoMain.so` ровно `libAppFramework.A.so libCoreFramework.A.so
+  libcpp-ne.so.4 libc.so.3`; загрузчик `libNbtAndroidAuto.so` не называет ни одной библиотеки; нет неопределённого `bmw::Parcel::Parcel(int)`
+  (`_ZN3bmw6ParcelC1Ei`); все обязательные бинарники это непустые ELF.
+- **Wi-Fi-пакет**: версия берётся из полезной нагрузки (та же честная версия, что у USB), `verify/plugin/COMPATIBLE.tsv` перечисляет
+  совместимые общие загрузчики и манифесты (эталон v174 13261 / 3286902679, манифесты 1050 / 2347461876 и 1026 / 314588330, а также
+  загрузчик и манифест этой сборки). Скрипты общий загрузчик **никогда не заменяют**. Пакет перечитывается, распаковывается и проверяется
+  (`sha256sum -c`, `bash -n`). Текст для пользователя: `docs/WIFI_INSTALLATION_RU.md`.
+- **Папка релиза** `scripts/assemble_release.py` запускает проверку ABI, оба построителя пакетов, **все наборы тестов** (около 12 минут), собирает
+  `releases/<VERSION>/` и проверяет результат ещё раз из итогового места. Отказывает при грязном дереве (без `--allow-dirty`), устаревшей
+  сборке, сбое ABI, упавшем или пропущенном тесте и при существующей `releases/<VERSION>`; в `releases/2026.12.31` и
+  `releases/FINAL-118acb62` не пишет. `releases/` в `.gitignore`: артефакты остаются вне git.
+  Папка `RECOVERY/` содержит только то, что подтверждено доставляемым загрузчиком (он называет `disable_aacp.txt` и запрос удаления) и независимым
+  верификатором; `RECOVERY-RU.md` не называет отключение откатом.
+
 ## 13. Состав файлов и права
 
 Права в архиве (проверяет верификатор): исполняемые и скрипты слота `700`, библиотеки `755`, ресурсы `644`, ключи и
@@ -334,7 +359,11 @@ EOF
 python3 installer/test_usb_release.py                 # конвейер USB на изолированных ФС, нужен gcc, около 1-2 минут
 python3 installer/test_installer_guard.py             # страховочная сетка установщика, в конце: all passed
 gcc -O2 -Wall -Wextra -fsanitize=address,undefined src/srm/test_aa_service_host.c -o /tmp/tsvc && /tmp/tsvc
-bash installer/test_installer_wifi.sh                 # Wi-Fi установщик (не входит в USB-релиз), около 3 минут
+bash installer/test_installer_wifi.sh                 # Wi-Fi-скрипты на самодельных пакетах, около 3 минут
+python3 installer/test_wifi_package.py                # Wi-Fi-архив: собран, распакован, скрипты запущены против имитации QNX, около 4 минут
+python3 installer/test_abi_gate.py                    # проверка ABI
+python3 installer/test_assemble_release.py            # сборщик папки релиза
+python3 installer/test_branding.py                    # название и правило показа версии
 ```
 
 Набор `test_usb_release.py` использует **настоящий** код: установщик строит архив, верификатор проверяет, сервис
@@ -509,8 +538,7 @@ ssh root@<ip> 'cat /var/opt/hmi/data/rw/NbtAndroidAutoRT/slot && echo && \
    бинарников разобраны.
 9. `simulate_car.py` на чистой ФС и на `--existing v174`.
 10. Отдельно: проверка на автомобиле (раздел 18) остаётся **VEHICLE VALIDATION PENDING** до выполнения.
-11. Wi-Fi пакет пересобирается при финальной интеграции (`BUILD_RUNBOOK.md`, раздел про Wi-Fi) из того же `installer/payload`, он
-    не входит в этот процесс.
+11. Wi-Fi пакет и папка релиза: `python3 scripts/assemble_release.py --built build/fetched-<время>` (он же запускает Wi-Fi построитель и все тесты).
 
 ## 25. Дерево диагностики
 

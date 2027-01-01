@@ -10,16 +10,16 @@ USER_NAME=${NBT_SSH_USER:-admin}
 P=/var/opt/hmi/data/rw/NbtAndroidAutoRT
 U=/var/opt/hmi/data/rw/NbtAndroidAutoUpdate
 L=/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto
-A_VERSION='2026.12.27.174-f564d09d+CLEAN'
 [[ -s slot/version ]] || { echo 'STOP: slot/version not found in package'; exit 1; }
 B_VERSION=$(cat slot/version)
 
 sha256sum -c SHA256SUMS --quiet || { echo 'STOP: Local package integrity check failed'; exit 1; }
-
-file_count=$(wc -l < FILES.tsv)
-(( file_count == 38 )) || { echo "STOP: FILES.tsv has $file_count entries, expected 38"; exit 1; }
-unique_count=$(cut -f2 FILES.tsv | LC_ALL=C sort -u | wc -l)
-(( unique_count == 38 )) || { echo "STOP: FILES.tsv has duplicate entries ($unique_count unique of $file_count)"; exit 1; }
+[[ -f common.sh ]] || { echo 'STOP: common.sh not found in package'; exit 1; }
+. ./common.sh
+pkg_check
+# Slot A's version as install.sh found it before the install (written locally when the request was queued)
+A_BASE=''
+[[ -s .slot-a-baseline ]] && A_BASE=$(cat .slot-a-baseline)
 
 # Delimiters: echo '' before each ---MARK--- ensures it starts on a new line
 # even when the preceding cat output has no trailing newline.
@@ -105,34 +105,26 @@ else
 fi
 
 [[ $slot_file == b ]] || fail "Slot file is '$slot_file', expected 'b'"
-[[ $a_ver == "$A_VERSION" ]] || fail "Slot A version changed: '$a_ver'"
+[[ -n $a_ver ]] || fail 'Slot A has no version'
+if [[ -n $A_BASE ]]; then
+  [[ $a_ver == "$A_BASE" ]] || fail "Slot A version changed: '$a_ver' (install.sh saw '$A_BASE')"
+else
+  echo "  (no .slot-a-baseline from install.sh: Slot A '$a_ver' is shown, not compared)"
+fi
 [[ $b_ver == "$B_VERSION" ]] || fail "Slot B version mismatch: got '$b_ver', expected '$B_VERSION'"
 [[ $pending == no-pending-update ]] || fail 'Update still pending'
 
 echo '=== Loader and Manifest ==='
-if [[ -d verify/plugin ]]; then
-  expected_loader=$(cksum < verify/plugin/libNbtAndroidAuto.so)
-  exp_lsum=$(echo "$expected_loader" | awk '{print $1}')
-  exp_lsize=$(echo "$expected_loader" | awk '{print $2}')
-  act_lsum=$(echo "$loader_cksum" | awk '{print $1}')
-  act_lsize=$(echo "$loader_cksum" | awk '{print $2}')
-  if [[ $act_lsum == "$exp_lsum" && $act_lsize == "$exp_lsize" ]]; then
-    echo "  Loader: OK"
-  else
-    fail "Loader mismatch (expected $exp_lsum/$exp_lsize, got $act_lsum/$act_lsize)"
-  fi
-  expected_manifest=$(cksum < verify/plugin/NbtAndroidAuto.manifest)
-  exp_msum=$(echo "$expected_manifest" | awk '{print $1}')
-  exp_msize=$(echo "$expected_manifest" | awk '{print $2}')
-  act_msum=$(echo "$manifest_cksum" | awk '{print $1}')
-  act_msize=$(echo "$manifest_cksum" | awk '{print $2}')
-  if [[ $act_msum == "$exp_msum" && $act_msize == "$exp_msize" ]]; then
-    echo "  Manifest: OK"
-  else
-    fail "Manifest mismatch (expected $exp_msum/$exp_msize, got $act_msum/$act_msize)"
-  fi
+# the shared loader and manifest must be ones the package documents as compatible (never replaced by this package)
+if ck_split "$loader_cksum" && compat_ok loader "$CK_SIZE" "$CK_SUM"; then
+  echo "  Loader: OK ($COMPAT_DESC)"
 else
-  echo "  (verify/plugin/ not present, loader/manifest check skipped)"
+  fail "Loader mismatch: not on the compatible list (got: ${loader_cksum:-nothing})"
+fi
+if ck_split "$manifest_cksum" && compat_ok manifest "$CK_SIZE" "$CK_SUM"; then
+  echo "  Manifest: OK ($COMPAT_DESC)"
+else
+  fail "Manifest mismatch: not on the compatible list (got: ${manifest_cksum:-nothing})"
 fi
 
 echo ''
