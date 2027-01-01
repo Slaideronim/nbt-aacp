@@ -13,6 +13,8 @@
 #define AA_SVC_PLUGIN SVC_ROOT "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto"
 #define AA_SVC_PLUGINS_PARENT SVC_ROOT "/var/opt/hmi/data/rw/Plugins"
 #define AA_SVC_SRM SVC_ROOT "/var/opt/sys"
+#define AA_SVC_INFO SVC_ROOT "/fs/ram3/nbt-aa-slot-info"
+#define AA_SVC_STATUS SVC_ROOT "/fs/ram3/nbt-aa-service-status"
 
 #include "../src/srm/aa_service.h"
 

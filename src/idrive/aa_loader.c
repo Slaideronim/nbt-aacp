@@ -5,7 +5,8 @@
  * The plugin and everything it starts live in two slots, NbtAndroidAutoRT/slot-a and slot-b, each a complete set:
  * the real plugin libNbtAndroidAutoMain.so, its XML and texts, boot.sh and the programs. The file NbtAndroidAutoRT/slot
  * ("a" or "b") says which one to use. At each start of iDrive this loader:
- *   1. loads nothing when a USB stick with disable_aacp.txt is in the car (below), or NbtAndroidAutoRT/disabled is there;
+ *   1. loads nothing when a USB stick with disable_aacp.txt is in the car (below; a pending install/uninstall request is
+ *      then left untouched, not applied), or NbtAndroidAutoRT/disabled is there (after a pending request was applied);
  *   2. takes the selected slot when it is valid, else the other one when that is valid, else nothing. Valid: the real
  *      plugin is there and the slot has no "unproven" mark. The mark is set here before the real plugin is loaded and
  *      removed by it after 2 minutes of running (and by nbt_reset before a reboot of ours), so a slot whose start
@@ -147,9 +148,14 @@ static void *create(void *dispatcher, const char *name, const void *parameters, 
     char path[128], sel, run, srm;
     void *library;
     int svc;
+    /* The stick wins over a pending install/uninstall request (Stage 1 P0): with it in the car nothing is applied and
+     * nothing is loaded; the request and the staged files stay where they are and are applied at the first start without
+     * the stick. (Before, the request was applied first and only then the stick was looked at.) A request is still
+     * applied when only the file RT/disabled is there: an install removes it. */
+    if (exists("/fs/usb0/" STICK) || exists("/fs/usb1/" STICK)) { info(0, 0); return 0; }
     svc = aa_service_process();
     if (svc == AA_SVC_UNINSTALLED || svc == AA_SVC_ERROR) { info(0, 0); return 0; }
-    if (exists("/fs/usb0/" STICK) || exists("/fs/usb1/" STICK) || exists(RT "disabled")) { info(0, 0); return 0; }
+    if (exists(RT "disabled")) { info(0, 0); return 0; }
     srm = srmSelected();
     if (srm) {
         /* SRM guard already checked the slot and marked it unproven before loading the hook */
