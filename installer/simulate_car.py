@@ -50,8 +50,17 @@ def main():
         base = '%s/slot-b' % inv.RT_DIR
         complete = all(car.path('%s/%s' % (base, n)).is_file() and car.path('%s/%s' % (base, n)).stat().st_size
                        for n in inv.MANDATORY_SLOT_BINARIES)
+        import hashlib
+        try:    # the inventory the boot service checks: every listed file's size + SHA-256, independent re-check here
+            lines = car.read(base + '/release.inv').decode().split('\n')
+            rows = [l.split(' ') for l in lines if l.startswith('file ')]
+            inventoried = len(rows) == len(inv.SLOT_FILES) and all(
+                hashlib.sha256(car.read('%s/%s' % (base, r[1]))).hexdigest() == r[3] for r in rows)
+        except (OSError, KeyError, UnicodeDecodeError):
+            inventoried = False
+        complete = complete and inventoried
         print('slot file   :', car.read(inv.RT_DIR + '/slot').decode().strip() if car.exists(inv.RT_DIR + '/slot') else '-')
-        print('slot B      : %s, version %s' % ('complete (22 of 22 mandatory files)' if complete else 'NOT complete',
+        print('slot B      : %s, version %s' % ('complete (22 of 22 mandatory files, release.inv: all %d files match)' % len(inv.SLOT_FILES) if complete else 'NOT complete',
                                                car.read(base + '/version').decode().strip() if car.exists(base + '/version') else '-'))
         print('slot A      :', 'present' if car.exists(inv.RT_DIR + '/slot-a') else 'absent')
         print('loader      :', 'present' if car.exists(inv.PLUGIN_DIR + '/libNbtAndroidAuto.so') else 'absent')

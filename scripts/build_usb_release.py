@@ -247,7 +247,12 @@ def main():
             path = dest / inv.USB_BIN
             path.write_bytes(data)
             rep = vp.verify(path, wf, built=built, repo=ROOT, pem_dir=args.pem_dir.resolve(), version=version)
-            report.append('== %s (%s)' % (folder, wf))
+            report.append('== %s (%s)%s' % (folder, wf, {
+                'update': ' NEW SERVICE GUARANTEES ONLY IF THE CAR ALREADY RUNS THIS BUILD\'S LOADER; with the historical '
+                          'loader (13261 B / 3286902679) none of them apply: not labelled safe there',
+                'uninstall': ' with the historical loader the car\'s service also deletes slot A: use only with this build\'s loader'
+            }.get(wf, '')))
+
             report += ['%-4s %s' % row for row in rep.rows]
             if rep.failed():
                 raise ReleaseError('independent verification of %s FAILED:\n  %s' % (wf, '\n  '.join(rep.failed()[:15])))
@@ -301,7 +306,13 @@ def main():
             'reference_loader_variant': (None if ref_loader is None else {
                 'folder': REF_FOLDER, 'size': len(ref_loader), 'posix_cksum': vp.posix_cksum(ref_loader),
                 'note': 'v174-compatible loader, no 22-file gate on the car; not vehicle-proven with this slot'}),
+            'status': inv.STATUS_WORDS,
+            'configurations': [{'configuration': t, 'guarantees': b} for t, b in inv.CONFIGURATIONS],
             'vehicle_validation': 'PENDING (software verified only)'}, indent=2) + '\n', encoding='utf-8')
+        (partial / 'README-CONFIGURATIONS.txt').write_text(
+            'NBT AACP USB release %s\nStatus: %s\n\n%s\n' % (version, inv.STATUS_WORDS, inv.configuration_text()), encoding='utf-8')
+        report.insert(0, 'STATUS: ' + inv.STATUS_WORDS + ' (see README-CONFIGURATIONS.txt: the new guarantees apply only when '
+                      'the car runs this build\'s loader; the update package on a car with the historical loader has none of them)')
         (partial / 'VERIFY-REPORT.txt').write_text('\n'.join(report) + '\n', encoding='utf-8')
         log.close()
         shutil.rmtree(payload)          # contains the owner's credentials file: not part of the release folder

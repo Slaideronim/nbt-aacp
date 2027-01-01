@@ -245,6 +245,23 @@ def main():
         entries.append({'source': name, 'target': target, 'mode': mode, 'size': len(data),
                         'sha256': hashlib.sha256(data).hexdigest()})
         print('%-42s %8d' % (name, len(data)))
+    # the release inventory (release.inv): size + SHA-256 + executable flag of every slot file incl. `version`, with
+    # a self digest. The boot service on the car refuses a slot without a matching one (src/srm/aa_service.h).
+    sys.path.insert(0, str(REPO / 'installer'))
+    import usb_inventory
+    slot_bytes = {Path(e['source']).name: (e['mode'], (out_dir / e['source']).read_bytes())
+                  for e in entries if e['source'].startswith('slot/')}
+    slot_bytes['version'] = ('644', (version + '\n').encode('ascii'))
+    lacking = [n for n in usb_inventory.slot_file_names() if n not in slot_bytes]
+    if lacking:
+        print('NOT writing release.inv: the payload lacks %s (a release run refuses such a payload)' % ', '.join(lacking))
+    else:
+        data = usb_inventory.build_inventory(version, slot_bytes)
+        # NOT in slot/ and not in manifest.json: the Wi-Fi package builder requires slot/ to hold exactly the 38 inventory
+        # files; the USB installer (staged_entries) rebuilds this same file into the staged slot. Kept at the payload root
+        # for any other delivery path that wants the gate (it must then copy it into the slot).
+        (out_dir / usb_inventory.INVENTORY_NAME).write_bytes(data)
+        print('%-42s %8d' % (usb_inventory.INVENTORY_NAME + ' (payload root)', len(data)))
     # layout "slots": the installer refuses a payload without it (and an older installer this one, as its targets
     # name {slot})
     (out_dir / 'manifest.json').write_text(json.dumps({'version': version, 'layout': 'slots', 'files': entries}, indent=2),

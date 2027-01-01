@@ -191,7 +191,7 @@ class TestPackageBuildAndVerify(Common):
             names = [mb.name for mb in members]
             self.assertEqual(len(names), len(set(names)))
             slot = [n for n in names if '/NbtAndroidAutoUpdate/slot/' in n]
-            self.assertEqual(len(slot), 38)
+            self.assertEqual(len(slot), 39, '38 slot files + release.inv')
             for mb in members[2:]:
                 self.assertTrue(mb.isreg() and mb.size > 0 and mb.uid == 0 and mb.mtime == inv.SWIP_MTIME)
                 self.assertNotIn('slot-a', mb.name)
@@ -352,6 +352,25 @@ class TestVerifierCatchesTampering(Common):
             with self.subTest(file=name):
                 self.check_fails(lambda rows, n=name: rows.remove(self.find(rows, '/slot/' + n)), name)
 
+    def test_release_inventory_is_checked_by_the_verifier(self):
+        self.check_fails(lambda rows: rows.remove(self.find(rows, '/slot/release.inv')), 'release.inv missing')
+
+        def flip(rows):
+            r = self.find(rows, '/slot/release.inv')
+            r[2] = r[2].replace(b'file nbt_remote ', b'file nbt_remotf ')
+        self.check_fails(flip, 'release.inv')
+
+        def regen_without(rows, drop):        # a self-consistent inventory that omits a file
+            r = self.find(rows, '/slot/release.inv')
+            lines = [l for l in r[2].decode().split('\n') if l and not l.startswith(('inv-sha256', 'file ' + drop + ' '))]
+            body = ('\n'.join(lines) + '\n').encode()
+            r[2] = body + ('inv-sha256 %s\n' % hashlib.sha256(body).hexdigest()).encode()
+        self.check_fails(lambda rows: regen_without(rows, 'remote.conf'), 'does not list remote.conf')
+
+        def other_content(rows):              # file changed after the inventory was made
+            self.find(rows, '/slot/nbt_knob')[2] += b'x'
+        self.check_fails(other_content, 'differs')
+
     def test_each_historical_file_removed(self):
         for name in inv.HISTORICAL_MISSING:
             with self.subTest(file=name):
@@ -490,7 +509,7 @@ class TestBootServiceOnIsolatedFS(Common):
             self.assertTrue(p.is_file(), name)
             self.assertEqual('%o' % (p.stat().st_mode & 0o777), mode, name)
         self.assertEqual(sorted(p.name for p in self.car.path(RT + '/slot-b').iterdir()),
-                         sorted(set(inv.SLOT_FILES) | {'activated'}), '38 package files + the finished-activation mark')
+                         sorted(set(inv.SLOT_FILES) | {'activated', 'release.inv'}), '38 package files + inventory + the finished-activation mark')
 
     def test_clean_install_every_file_equals_the_build(self):
         self.install(self.clean_bin)
@@ -527,6 +546,9 @@ class TestBootServiceOnIsolatedFS(Common):
         self.car.write_slot('b', '2026.12.31-FINAL-2afac2c7+CLEAN', complete=False, proven=True)
         self.car.write(RT + '/slot', 'b\n')
         self.assertFalse(self.slot_complete('b'))
+        self.assertEqual(self.install(self.update_bin), 0, 'slot B is selected: the service refuses to replace it')
+        self.assertTrue(self.car.exists(RT + '/slot-b') and not self.car.exists(UPD))
+        self.car.write(RT + '/slot', 'a\n')            # the repair procedure: choose slot A (About page), then extract
         for name in inv.HISTORICAL_MISSING:
             self.assertFalse(self.car.exists('%s/slot-b/%s' % (RT, name)))
         before_a = self.slot_tree('a')
@@ -540,7 +562,7 @@ class TestBootServiceOnIsolatedFS(Common):
         """The 2026-12-30 slot B: a package with the SAME version text must still repair a slot lacking binaries."""
         self.car.install_v174()
         self.car.write_slot('b', NEW, complete=False, proven=True)
-        self.car.write(RT + '/slot', 'b\n')
+        self.car.write(RT + '/slot', 'a\n')            # slot B must not be selected while it is replaced
         self.assertEqual(self.install(self.update_bin), 1)
         self.assertTrue(self.slot_complete('b', NEW))
 
@@ -550,13 +572,15 @@ class TestBootServiceOnIsolatedFS(Common):
         for name in inv.HISTORICAL_MISSING:
             self.car.path('%s/slot-b/%s' % (RT, name)).unlink()
         self.assertFalse(self.slot_complete('b'))
+        self.assertEqual(self.install(self.clean_bin), 0, 'slot B is still the selected slot: refused')
+        self.car.write(RT + '/slot', 'a\n')            # the repair procedure: choose slot A, then extract again
         self.assertEqual(self.install(self.clean_bin), 1)
         self.assertTrue(self.slot_complete('b', NEW))
 
     def test_existing_wifi_installed_slot_b(self):
         self.car.install_v174()
         self.car.write_slot('b', OLD, complete=True, proven=True)
-        self.car.write(RT + '/slot', 'b\n')
+        self.car.write(RT + '/slot', 'a\n')            # slot B is replaced only while it is neither selected nor running
         before_a = self.slot_tree('a')
         self.assertEqual(self.install(self.update_bin), 1)
         self.assertTrue(self.slot_complete('b', NEW))
@@ -609,14 +633,41 @@ class TestBootServiceOnIsolatedFS(Common):
                 self.assertEqual(car.snapshot(RT), before)
                 self.assertEqual(car.read(RT + '/slot-b/version').decode().strip(), OLD)
 
-    def test_truncated_binary_cannot_be_detected_on_the_car(self):
-        """KNOWN LIMIT (documented, not a pass for integrity): the boot service checks presence and non-zero size
-        only; content integrity of each extracted file is the extractor's and the release gate's job (the verifier
-        and the installer gate compare every byte with the build before the package exists)."""
-        self.assertEqual(self.install(self.clean_bin, truncate=('/slot/nbt_remote',)), 1)
-        self.assertTrue(self.car.path(RT + '/slot-b/nbt_remote').stat().st_size > 0)
-        self.assertNotEqual(self.car.read(RT + '/slot-b/nbt_remote'),
-                            vp.expected_bytes('programs', 'nbt_remote', self.src.build, None, None))
+    def test_truncated_binary_is_refused_by_the_service(self):
+        """Stage 1 P0 (was a documented limit): the inventory's size and SHA-256 catch a truncated, non-empty file."""
+        self.assertEqual(self.install(self.clean_bin, truncate=('/slot/nbt_remote',)), 0)
+        self.assertFalse(self.car.exists(RT + '/slot-b'))
+        self.assertFalse(self.car.exists(UPD))
+
+    def test_every_slot_file_missing_empty_or_truncated_is_refused(self):
+        """All 38 slot files x 3 kinds of damage, through the production service (January service: 16 of 38 missing accepted)."""
+        for name in sorted(inv.SLOT_FILES):
+            for kind in ('skip', 'zero', 'truncate'):
+                with self.subTest(file=name, damage=kind):
+                    car = self.car = self.svc.car()
+                    car.install_v174()
+                    before = car.snapshot(RT)
+                    fx.extract_swip(self.clean_bin, car, **{kind: ('/slot/' + name,)})
+                    self.assertEqual(self.svc.run(), 0)
+                    self.assertEqual(car.snapshot(RT), before, 'nothing below NbtAndroidAutoRT changed')
+                    self.assertFalse(car.exists(UPD))
+                    self.assertFalse(car.exists(PLUGIN_ABS + '/libNbtAndroidAuto.so.new'))
+
+    def test_missing_release_inventory_is_refused(self):
+        self.car.install_v174()
+        before = self.car.snapshot(RT)
+        fx.extract_swip(self.clean_bin, self.car, skip=('/slot/release.inv',))
+        self.assertEqual(self.svc.run(), 0)
+        self.assertEqual(self.car.snapshot(RT), before)
+
+    def test_slot_a_and_the_selected_slot_are_never_replaced(self):
+        self.car.install_v174()
+        self.car.write(RT + '/slot', 'a\n')
+        before_a = self.slot_tree('a')
+        self.assertEqual(self.install(self.clean_bin), 1)
+        self.assertEqual(self.slot_tree('a'), before_a)
+        self.assertEqual(self.car.read(RT + '/slot'), b'b\n')
+        self.assertFalse(self.car.exists('/var/opt/sys'))
 
     def test_invalid_and_empty_requests(self):
         self.car.install_v174()
@@ -713,6 +764,8 @@ class TestBootServiceOnIsolatedFS(Common):
     def test_new_version_over_unproven_slot_installs(self):
         self.assertEqual(self.install(self.clean_bin), 1)
         self.car.write(RT + '/slot-b/unproven', '')
+        self.assertEqual(self.install(build_bin(self.old_src, 'clean')), 0, 'unproven AND selected: refused')
+        self.car.write(RT + '/slot', 'a\n')            # the crashed slot B fell back to A: a new version repairs it
         self.assertEqual(self.install(build_bin(self.old_src, 'clean')), 1)
         self.assertEqual(self.car.read(RT + '/slot-b/version').decode().strip(), OLD)
         self.assertFalse(self.car.exists(RT + '/slot-b/unproven'))
@@ -1018,7 +1071,7 @@ class TestReleaseEntryPoint(EntryPointFixture, unittest.TestCase):
         (final,) = list((self.outdir(repo)).iterdir())
         self.assertTrue(final.name.endswith('+CLEAN'), final.name)
         self.assertEqual(sorted(p.name for p in final.iterdir()),
-                         ['MAKE-PAYLOAD-LOG.txt', 'RELEASE-MANIFEST.json', 'SHA256SUMS', 'VERIFY-REPORT.txt',
+                         ['MAKE-PAYLOAD-LOG.txt', 'README-CONFIGURATIONS.txt', 'RELEASE-MANIFEST.json', 'SHA256SUMS', 'VERIFY-REPORT.txt',
                           'clean-install', 'emergency', 'uninstall', 'update'])
         self.assertFalse((final / 'payload').exists(), 'the payload folder (owner credentials) is not shipped')
         # every finished file again, by the verifier's own command line
@@ -1166,7 +1219,7 @@ class TestReleaseEntryPoint(EntryPointFixture, unittest.TestCase):
         var = final / 'clean-install-reference-loader' / 'UPD12345.BIN'
         self.assertTrue(var.is_file())
         self.assertEqual(sorted(p.name for p in final.iterdir()),
-                         ['MAKE-PAYLOAD-LOG.txt', 'RELEASE-MANIFEST.json', 'SHA256SUMS', 'VERIFY-REPORT.txt',
+                         ['MAKE-PAYLOAD-LOG.txt', 'README-CONFIGURATIONS.txt', 'RELEASE-MANIFEST.json', 'SHA256SUMS', 'VERIFY-REPORT.txt',
                           'clean-install', 'clean-install-reference-loader', 'emergency', 'uninstall', 'update'])
         head = final / 'clean-install' / 'UPD12345.BIN'
         self.assertNotEqual(var.read_bytes(), head.read_bytes())

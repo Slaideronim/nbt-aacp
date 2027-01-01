@@ -122,9 +122,73 @@ PLUGIN_LIVE = 'opt/hmi/data/rw/Plugins/NbtAndroidAuto/'
 VERSION_RE = r'^\d{4}\.\d{2}\.\d{2}(\.\d+)?-[A-Za-z0-9_.-]+\+(CLEAN|DIRTY)(-[0-9a-f]{8})?$'
 
 
+INVENTORY_NAME = 'release.inv'        # inside the slot; written by build_inventory(), checked by aa_service.h
+INVENTORY_FORMAT = 'NBT-AACP-INV 1'
+
+
+def build_inventory(version, files):
+    """The bytes of <slot>/release.inv. files: {name: (mode_string, data_bytes)} for every slot file incl. 'version'.
+    Format (read by aa_svc_inv_verify() in src/srm/aa_service.h):
+        NBT-AACP-INV 1 / version <v> / one 'file <name> <size> <sha256> <x|n>' line per file (sorted) /
+        inv-sha256 <sha256 of all bytes above>
+    x = executable (any execute bit in the mode). Fails closed on anything the boot service would refuse."""
+    import hashlib
+    import re
+    missing = [n for n in slot_file_names() if n not in files]
+    if missing:
+        raise ValueError('inventory needs all %d slot files, lacking: %s' % (len(SLOT_FILES), ', '.join(missing)))
+    lines = [INVENTORY_FORMAT, 'version ' + version.strip()]
+    for name in sorted(files):
+        mode, data = files[name]
+        if not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9._-]{0,62}', name) or name == INVENTORY_NAME:
+            raise ValueError('not an inventory file name: %r' % name)
+        if not data:
+            raise ValueError('empty slot file: ' + name)
+        flag = 'x' if int(str(mode), 8) & 0o111 else 'n'
+        if name in MANDATORY_SLOT_BINARIES and flag != 'x':
+            raise ValueError('mandatory binary is not executable: ' + name)
+        lines.append('file %s %d %s %s' % (name, len(data), hashlib.sha256(data).hexdigest(), flag))
+    body = ('\n'.join(lines) + '\n').encode('ascii')
+    return body + ('inv-sha256 %s\n' % hashlib.sha256(body).hexdigest()).encode('ascii')
+
+
 def slot_file_names():
     return sorted(SLOT_FILES)
 
 
 def expected_slot_count():
     return len(SLOT_FILES)        # 38 including version
+
+
+# ---- which guarantee applies in which configuration (Stage 1 P0). The boot service lives in the LOADER that is on the car
+# when iDrive starts, not in the package: a package can only add the new guarantees by carrying a new loader. ----
+STATUS_WORDS = 'SOFTWARE VERIFIED / VEHICLE VALIDATION PENDING'
+NEW_SERVICE_GUARANTEES = (
+    'release.inv gate (every one of the 38 slot files present, non-empty, size + SHA-256 as inventoried, binaries '
+    'executable, one release, no stray ELF), slot A / selected / running slot never replaced, no /var/opt/sys write, '
+    'disable_aacp.txt wins over a pending request, uninstall leaves slot A alone')
+CONFIGURATIONS = [
+    ('clean-install on a stock NBT (no AACP): this package carries the Stage 1 loader',
+     'ALL of: ' + NEW_SERVICE_GUARANTEES + '. Applies from the start after the loader is written; the first activation '
+     'is already checked. Not for a car that runs AACP (it would replace the shared loader and manifest).'),
+    ('update on a car whose loader is the historical one (13261 bytes, cksum 3286902679, manifest 1050 / 2347461876)',
+     'NONE of the new service guarantees: that loader does not know release.inv, does not look at the selected / running '
+     'slot, checks at most libNbtAndroidAutoMain.so before the swap, applies a pending request before it looks for '
+     'disable_aacp.txt, and its uninstall removes the whole NbtAndroidAutoRT folder INCLUDING slot A. What is left: the '
+     'package written by the build gate (verify_usb_package.py: every byte equals the build), boot.sh refusing an '
+     'incomplete slot at start, the 2-minute unproven/proven mark, and read-only verification after the install '
+     '(Wi-Fi verify.sh / docs section 18; release.inv in the slot lists size and SHA-256 of every file). Not a safe label.'),
+    ('update on a car whose loader is a Stage 1 loader (carried by an earlier clean-install of this build)',
+     'ALL of the guarantees above (the service on the car is the new one).'),
+    ('uninstall package',
+     'With a Stage 1 loader on the car: removes the plugin folder and everything in NbtAndroidAutoRT except slot-a; '
+     'NOT a restoration of v174 and never touches slot A or /var/opt/sys. With the historical loader: the car\'s own '
+     'service deletes the whole NbtAndroidAutoRT including slot A: do not use it there.'),
+]
+
+
+def configuration_text():
+    lines = ['Guarantees by configuration (%s; nothing here has run in a car):' % STATUS_WORDS, '']
+    for title, body in CONFIGURATIONS:
+        lines += ['* ' + title, '    ' + body, '']
+    return '\n'.join(lines)

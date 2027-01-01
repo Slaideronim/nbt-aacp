@@ -597,6 +597,14 @@ def staged_entries(manifest, slot, srm=False, upgrade=False):
             raise InstallError('payload target not supported by the boot service: ' + target)
         entries.append((rel, mode, data))
     entries.append(('slot/version', '644', ('%s\n' % manifest.get('version', '?')).encode('ascii')))
+    # the release inventory the boot service checks before it activates the slot (aa_service.h): made here from exactly
+    # the bytes staged, so it can never describe something else
+    slot_files = {rel[len('slot/'):]: (mode, data) for rel, mode, data in entries if rel.startswith('slot/')}
+    slot_files.pop(inventory.INVENTORY_NAME, None)
+    if all(name in slot_files for name in inventory.slot_file_names()):
+        entries = [e for e in entries if e[0] != 'slot/' + inventory.INVENTORY_NAME]
+        entries.append(('slot/' + inventory.INVENTORY_NAME, '644',
+                        inventory.build_inventory(str(manifest.get('version', '?')), slot_files)))
     return entries
 
 
@@ -940,6 +948,14 @@ def write_usb_update(target, manifest, slot=None, srm=False, action='install', l
         detail = 'slot auto (not in use), %s' % ('with SRM' if srm else 'without SRM')
     else:
         detail = 'slot %s, %s' % (slot.upper(), 'with SRM' if srm else 'without SRM')
+    if (workflow == 'update' or upgrade) and action == 'install':
+        log('NOTE: the update workflow carries no loader. The Stage 1 service guarantees (release.inv gate, slot protection, '
+            'disable first) exist only if the car already runs this build\'s loader; with the historical loader (13261 bytes) '
+            'the install is NOT protected and must be verified afterwards (read-only). %s' % inventory.STATUS_WORDS)
+    if action == 'uninstall':
+        log('NOTE: uninstall removes our folders; it is NOT a restoration of v174. With a Stage 1 loader on the car slot A '
+            'and /var/opt/sys are left alone; with the historical loader (13261 bytes) the car\'s own service deletes the '
+            'whole NbtAndroidAutoRT folder including slot A.')
     log('update file: %s (%d bytes, SHA-256 %s, version %s, %s)'
         % (name, len(data), digest[:16], shown_version(manifest.get('version', '?')) if manifest else '-', detail))
     tmp = Path(root) / (name + '.tmp')

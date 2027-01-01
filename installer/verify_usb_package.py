@@ -50,6 +50,56 @@ def posix_cksum(data):
     return (~crc) & 0xFFFFFFFF
 
 
+def check_inventory(rep, got_slot):
+    """release.inv, parsed here independently of the installer that wrote it (format: usb_inventory.build_inventory):
+    the self digest, one line per slot file with size / SHA-256 / executable flag equal to the archive's bytes and mode,
+    every one of the 38 names listed, every mandatory binary executable, the version line = the version file."""
+    if inv.INVENTORY_NAME not in got_slot:
+        rep.add(FAIL, 'slot/%s missing: the boot service refuses a slot without it' % inv.INVENTORY_NAME)
+        return
+    raw = got_slot[inv.INVENTORY_NAME][1]
+    idx = raw.rfind(b'inv-sha256 ')
+    if idx < 0 or not raw.endswith(b'\n') or raw[idx:].count(b'\n') != 1 or raw.count(b'inv-sha256 ') != 1:
+        rep.add(FAIL, 'release.inv has no single final inv-sha256 line')
+        return
+    if hashlib.sha256(raw[:idx]).hexdigest().encode() != raw[idx + 11:-1]:
+        rep.add(FAIL, 'release.inv self digest does not match')
+    try:
+        lines = raw[:idx].decode('ascii').split('\n')[:-1]
+    except UnicodeDecodeError:
+        rep.add(FAIL, 'release.inv is not ASCII')
+        return
+    if len(lines) < 2 or lines[0] != inv.INVENTORY_FORMAT or not lines[1].startswith('version '):
+        rep.add(FAIL, 'release.inv header is wrong')
+        return
+    listed = {}
+    for line in lines[2:]:
+        t = line.split(' ')
+        if len(t) != 5 or t[0] != 'file' or t[1] in listed or not re.fullmatch(r'[0-9a-f]{64}', t[3]) or t[4] not in 'xn':
+            rep.add(FAIL, 'release.inv line malformed: %r' % line[:80])
+            continue
+        listed[t[1]] = t
+    for name in sorted(set(inv.SLOT_FILES) - set(listed)):
+        rep.add(FAIL, 'release.inv does not list %s' % name)
+    for name in sorted(set(listed) - set(inv.SLOT_FILES)):
+        rep.add(FAIL, 'release.inv lists an unknown file %s' % name)
+    for name, t in sorted(listed.items()):
+        if name not in got_slot:
+            continue
+        mode, body = got_slot[name]
+        if int(t[2]) != len(body) or hashlib.sha256(body).hexdigest() != t[3]:
+            rep.add(FAIL, 'release.inv entry of %s differs from the archive (size/sha256)' % name)
+        if (t[4] == 'x') != bool(mode & 0o111):
+            rep.add(FAIL, 'release.inv executable flag of %s differs from the archive mode %o' % (name, mode))
+        if name in inv.MANDATORY_SLOT_BINARIES and t[4] != 'x':
+            rep.add(FAIL, 'mandatory binary %s is not flagged executable' % name)
+    ver = got_slot.get('version', (0, b''))[1].decode('ascii', 'replace').rstrip('\n')
+    if lines[1][len('version '):] != ver:
+        rep.add(FAIL, 'release.inv version %r differs from the version file %r' % (lines[1][8:], ver))
+    else:
+        rep.add(INFO, 'release.inv: %d files, self digest and every entry match the archive' % len(listed))
+
+
 def elf_problems(data):
     """[] when data is a 32-bit little-endian x86 ELF shared object without DT_NEEDED entries."""
     if len(data) < 52 or data[:4] != b'\x7fELF':
@@ -184,7 +234,7 @@ def verify(bin_path, workflow, built=None, repo=None, pem_dir=None, version=None
     # ---- the slot
     slot_prefix = inv.STAGE + 'slot/'
     got_slot = {r[len(slot_prefix):]: v for r, v in files.items() if r.startswith(slot_prefix)}
-    want_slot = set(inv.SLOT_FILES)
+    want_slot = set(inv.SLOT_FILES) | {inv.INVENTORY_NAME}
     for name in sorted(want_slot - set(got_slot)):
         rep.add(FAIL, 'slot file missing: %s%s' % (name, ' (MANDATORY boot-service file)'
                                                    if name in inv.MANDATORY_SLOT_BINARIES else ''))
@@ -196,8 +246,12 @@ def verify(bin_path, workflow, built=None, repo=None, pem_dir=None, version=None
     for name in inv.HISTORICAL_MISSING:
         if name not in got_slot or not got_slot[name][1]:
             rep.add(FAIL, 'historical regression: %s absent or empty' % name)
-    rep.add(INFO, 'slot files: %d (expected %d incl. version)' % (len(got_slot), inv.expected_slot_count()))
+    rep.add(INFO, 'slot files: %d (expected %d incl. version, plus %s)' % (len(got_slot) - (inv.INVENTORY_NAME in got_slot),
+                                                                           inv.expected_slot_count(), inv.INVENTORY_NAME))
+    check_inventory(rep, got_slot)
     compared = 0
+    if inv.INVENTORY_NAME in got_slot and got_slot[inv.INVENTORY_NAME][0] != 0o644:
+        rep.add(FAIL, 'mode of slot/%s is %o, expected 644' % (inv.INVENTORY_NAME, got_slot[inv.INVENTORY_NAME][0]))
     for name, (mode, origin, rel) in sorted(inv.SLOT_FILES.items()):
         if name not in got_slot:
             continue
