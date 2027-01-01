@@ -44,3 +44,4 @@ Next: S2 independent verification of Stage 1 -> commit Stage 1 checkpoint -> Sta
 - Tests: installer/test_branding.py (26), src/idrive/test_user_version_host.cpp. test_usb_release.py: TRACKED += 'VERSION' (temp repo needs it).
 - Compile check (vmhost docker, own container, incremental: build_remote.py + qcc aa_entry_plugin.cpp only, build/inc): OK. Full clean build still needed at integration.
 - Open: Route tab uses online OSM tiles + OSRM (functional, allowlisted); Updates log line "Package <technical>" (update.hpp) and installer GUI strings not touched.
+## STAGE 2 COMMITTED 43c9ea38. Next: final integration (clean build from clean HEAD, USB+WiFi pkgs, releases/<ver>/)
