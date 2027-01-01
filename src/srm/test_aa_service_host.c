@@ -206,6 +206,74 @@ int main(void)
     check("slot-b now has v4", file_eq(AA_SVC_RT "/slot-b/version", "v4\n"));
     check("slot switched to b", file_eq(AA_SVC_RT "/slot", "b\n"));
 
+    /* 5f. Explicit slot, same version, slot valid and complete (USB left plugged, extracted again): no-op */
+    stage_package("v4\n", 0);
+    write_str(AA_SVC_REQUEST, "install b\n", 0644);
+    check("5f explicit b same version over valid complete slot skipped", aa_service_process() == AA_SVC_NONE);
+    check("5f staging removed after no-op", !aa_svc_exists(AA_SVC_DIR));
+    check("5f slot b still v4", file_eq(AA_SVC_RT "/slot-b/version", "v4\n"));
+    check("5f slot file untouched", file_eq(AA_SVC_RT "/slot", "b\n"));
+
+    /* 5f2. The user switched back to slot a (About page / recovery); the package still in the USB port must not
+     * select b again */
+    write_str(AA_SVC_RT "/slot", "a\n", 0644);
+    stage_package("v4\n", 0);
+    write_str(AA_SVC_REQUEST, "install b\n", 0644);
+    check("5f2 explicit b after the user chose a: skipped", aa_service_process() == AA_SVC_NONE);
+    check("5f2 slot file still a", file_eq(AA_SVC_RT "/slot", "a\n"));
+    /* 5f3. An activation cut off before its last step (no `activated` mark): the next extraction completes it */
+    (void)unlink(AA_SVC_RT "/slot-b/activated");
+    stage_package("v4\n", 0);
+    write_str(AA_SVC_REQUEST, "install b\n", 0644);
+    check("5f3 unfinished activation is completed", aa_service_process() == AA_SVC_INSTALLED);
+    check("5f3 slot file is b", file_eq(AA_SVC_RT "/slot", "b\n"));
+    check("5f3 activated mark written", aa_svc_exists(AA_SVC_RT "/slot-b/activated"));
+
+    /* 5g. Same version text but the installed slot lacks binaries (2026-12-30 slot B): the package repairs it */
+    (void)unlink(AA_SVC_RT "/slot-b/nbt_remote");
+    (void)unlink(AA_SVC_RT "/slot-b/nbt_knob");
+    stage_package("v4\n", 0);
+    write_str(AA_SVC_REQUEST, "install b\n", 0644);
+    check("5g same version over incomplete slot installs", aa_service_process() == AA_SVC_INSTALLED);
+    check("5g nbt_remote restored", aa_svc_exists(AA_SVC_RT "/slot-b/nbt_remote"));
+    check("5g nbt_knob restored", aa_svc_exists(AA_SVC_RT "/slot-b/nbt_knob"));
+    check("5g slot a untouched by slot b install", file_eq(AA_SVC_RT "/slot-a/version", "v4\n"));
+
+    /* 5h. Same version, unproven but incomplete slot: repaired, not skipped */
+    write_str(AA_SVC_RT "/slot-b/unproven", "", 0644);
+    (void)unlink(AA_SVC_RT "/slot-b/decode_runner");
+    stage_package("v4\n", 0);
+    write_str(AA_SVC_REQUEST, "install b\n", 0644);
+    check("5h same version over unproven incomplete slot installs", aa_service_process() == AA_SVC_INSTALLED);
+    check("5h decode_runner restored", aa_svc_exists(AA_SVC_RT "/slot-b/decode_runner"));
+
+    /* 5i. Incomplete staging (binary missing): nothing activated, whole staged package and request discarded */
+    stage_package("v9\n", 0);
+    (void)unlink(AA_SVC_DIR "/slot/nbt_cluster");
+    write_str(AA_SVC_REQUEST, "install b\n", 0644);
+    check("5i incomplete staging: no install", aa_service_process() == AA_SVC_NONE);
+    check("5i staged package discarded", !aa_svc_exists(AA_SVC_DIR));
+    check("5i slot b unchanged", file_eq(AA_SVC_RT "/slot-b/version", "v4\n"));
+    check("5i slot b still complete", aa_svc_slot_complete('b'));
+
+    /* 5j. Zero-length binary in staging is incomplete */
+    stage_package("v9\n", 0);
+    write_str(AA_SVC_DIR "/slot/nbt_remote", "", 0755);
+    write_str(AA_SVC_REQUEST, "install b\n", 0644);
+    check("5j zero-length binary: no install", aa_service_process() == AA_SVC_NONE);
+    check("5j slot b unchanged", file_eq(AA_SVC_RT "/slot-b/version", "v4\n"));
+
+    /* 5k. Unknown request text and an empty request never touch a slot */
+    stage_package("v9\n", 0);
+    write_str(AA_SVC_REQUEST, "bogus\n", 0644);
+    check("5k unknown request ignored", aa_service_process() == AA_SVC_NONE);
+    write_str(AA_SVC_REQUEST, "", 0644);
+    check("5k empty request ignored", aa_service_process() == AA_SVC_NONE);
+    write_str(AA_SVC_REQUEST, "install c\n", 0644);
+    check("5k install of a non-existing slot ignored", aa_service_process() == AA_SVC_NONE);
+    check("5k slot b unchanged after bad requests", file_eq(AA_SVC_RT "/slot-b/version", "v4\n"));
+    aa_svc_rm_rf(AA_SVC_DIR);
+
     /* 6. Uninstall removes srm.cfg, guard, plugin, RT, staging */
     write_str(AA_SVC_REQUEST, "uninstall\n", 0644);
     check("uninstall", aa_service_process() == AA_SVC_UNINSTALLED);

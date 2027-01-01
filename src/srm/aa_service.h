@@ -225,11 +225,69 @@ static int aa_svc_read_trimmed(const char *path, char *buf, size_t size)
     return n > 0;
 }
 
+/* every executable and library the slot needs: a USB extraction cut short by a reboot must not
+ * replace a working slot. The five files missing on the car (2026-12-30: nbt_remote, nbt_knob,
+ * nbt_cluster, nbt_hwvideo, decode_runner) were not caught because only the main library was
+ * checked. Now: all slot executables, libraries, the boot script and the main HMI library. Non-zero
+ * size guards against truncated files. Resources (XML, zip, pem, font) are not checked here: a
+ * missing resource degrades a feature, a missing binary breaks the slot.
+ * This list is mirrored by installer/nbt_aa_installer.py MANDATORY_SLOT_BINARIES and
+ * installer/usb_inventory.py; installer/test_usb_release.py fails when they differ. */
+static int aa_svc_dir_complete(const char *dir)
+{
+    static const char *const need[] = {
+        "libNbtAndroidAutoMain.so", "boot.sh",
+        "native_service", "oneplus_native",
+        "nbt_knob", "nbt_hwvideo", "nbt_cluster", "decode_runner",
+        "accessory_window", "fifo_http",
+        "nbt_decoder", "nbt_carplay",
+        "nbt_wifi", "nbt_btlink", "nbt_iapgate",
+        "nbt_remote", "nbt_keygen", "nbt_reset",
+        "dropbear", "sftp-server",
+        "nbt_hmi_peek",
+        "libnbt_a2i_shim.so",
+        0
+    };
+    char path[512];
+    const char *const *f;
+    struct stat st;
+    for (f = need; *f; ++f) {
+        if (snprintf(path, sizeof(path), "%s/%s", dir, *f) >= (int)sizeof(path))
+            return 0;
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size == 0)
+            return 0;
+    }
+    return 1;
+}
+
+static int aa_svc_staging_complete(void)
+{
+    return aa_svc_dir_complete(AA_SVC_DIR "/slot");
+}
+
+static int aa_svc_slot_complete(char slot)
+{
+    char dir[512];
+    if (snprintf(dir, sizeof(dir), "%s/slot-%c", AA_SVC_RT, slot) >= (int)sizeof(dir)) return 0;
+    return aa_svc_dir_complete(dir);
+}
+
+/* "activated": written into the slot as the very last step of a finished install (after the slot file). */
+static int aa_svc_slot_activated(char slot)
+{
+    char path[512];
+    if (snprintf(path, sizeof(path), "%s/slot-%c/activated", AA_SVC_RT, slot) >= (int)sizeof(path)) return 0;
+    return aa_svc_exists(path);
+}
+
 /* Guard against BMW SWIP automatically re-extracting UPD12345.BIN from a USB stick left plugged in:
- *  - If target_slot (or either slot for `auto`) already has `unproven` for the exact same staged `version`,
+ *  - If target_slot (or either slot for `auto`) is `unproven` for the exact same staged `version` AND is complete,
  *    refuse to overwrite it so the unproven guard stays intact instead of looping the stability check forever.
- *  - For `install auto`, if the selected slot is already valid with the exact same `version` (and we are not
- *    upgrading from non-SRM to SRM), skip redundant re-installation into the other slot.
+ *  - If the target slot (explicit slot) or the selected slot (`auto`) is selected, valid, complete and has the exact
+ *    same `version` (and we are not upgrading from non-SRM to SRM), skip the redundant re-installation: a package that
+ *    is extracted again on every start is a no-op, it neither restarts the proof nor ping-pongs between slots.
+ *  An installed slot with the same version text that is NOT complete (missing binaries, e.g. the 2026-12-30 slot B)
+ *  is never a reason to skip: the staged package repairs it.
  * Returns 1 if the staged update should be discarded without installing. */
 static int aa_svc_skip_redundant_install(char target_slot, int is_auto)
 {
@@ -249,6 +307,7 @@ static int aa_svc_skip_redundant_install(char target_slot, int is_auto)
             char s = slots[i];
             if (snprintf(path, sizeof(path), "%s/slot-%c/unproven", AA_SVC_RT, s) < (int)sizeof(path) &&
                 aa_svc_exists(path) &&
+                aa_svc_slot_complete(s) &&
                 snprintf(path, sizeof(path), "%s/slot-%c/version", AA_SVC_RT, s) < (int)sizeof(path) &&
                 aa_svc_read_trimmed(path, slot_ver, sizeof(slot_ver)) &&
                 strcmp(slot_ver, staged_ver) == 0) {
@@ -257,11 +316,14 @@ static int aa_svc_skip_redundant_install(char target_slot, int is_auto)
         }
     }
 
-    /* For `install auto`, don't ping-pong into the other slot when the selected slot already runs this version. */
-    if (is_auto) {
-        char sel = aa_svc_selected_slot();
-        if (aa_svc_valid_slot(sel) &&
-            snprintf(path, sizeof(path), "%s/slot-%c/version", AA_SVC_RT, sel) < (int)sizeof(path) &&
+    /* The same version is already installed, valid and complete: nothing to do. `auto` looks at the selected slot;
+     * an explicit slot must also carry the mark of a finished activation (written last by aa_svc_do_install), so an
+     * activation cut off after the slot swap is completed by the next extraction, while a slot the user has since
+     * switched away from (About page, recovery) is not selected again by a package left in the USB port. */
+    {
+        char s = is_auto ? aa_svc_selected_slot() : target_slot;
+        if ((is_auto ? 1 : aa_svc_slot_activated(s)) && aa_svc_valid_slot(s) && aa_svc_slot_complete(s) &&
+            snprintf(path, sizeof(path), "%s/slot-%c/version", AA_SVC_RT, s) < (int)sizeof(path) &&
             aa_svc_read_trimmed(path, slot_ver, sizeof(slot_ver)) &&
             strcmp(slot_ver, staged_ver) == 0) {
             return 1;
@@ -300,45 +362,14 @@ static int aa_svc_write_text(const char *path, const char *text)
     return 0;
 }
 
-/* every executable and library the slot needs: a USB extraction cut short by a reboot must not
- * replace a working slot. The five files missing on the car (2026-12-30: nbt_remote, nbt_knob,
- * nbt_cluster, nbt_hwvideo, decode_runner) were not caught because only 9 files were checked.
- * Now: all slot executables, libraries, the boot script and the main HMI library. Non-zero size
- * guards against truncated files. Resources (XML, zip, pem, font) are not checked here: a
- * missing resource degrades a feature, a missing binary breaks the slot. */
-static int aa_svc_staging_complete(void)
-{
-    static const char *const need[] = {
-        "libNbtAndroidAutoMain.so", "boot.sh",
-        "native_service", "oneplus_native",
-        "nbt_knob", "nbt_hwvideo", "nbt_cluster", "decode_runner",
-        "accessory_window", "fifo_http",
-        "nbt_decoder", "nbt_carplay",
-        "nbt_wifi", "nbt_btlink", "nbt_iapgate",
-        "nbt_remote", "nbt_keygen", "nbt_reset",
-        "dropbear", "sftp-server",
-        "nbt_hmi_peek",
-        "libnbt_a2i_shim.so",
-        0
-    };
-    char path[512];
-    const char *const *f;
-    struct stat st;
-    for (f = need; *f; ++f) {
-        if (snprintf(path, sizeof(path), "%s/slot/%s", AA_SVC_DIR, *f) >= (int)sizeof(path))
-            return 0;
-        if (stat(path, &st) != 0 || st.st_size == 0)
-            return 0;
-    }
-    return 1;
-}
-
 static int aa_svc_do_install(char slot)
 {
     char src[512], dst[512], slottext[3];
     int err = 0;
     if (!aa_svc_staging_complete()) {
-        (void)unlink(AA_SVC_REQUEST);
+        /* an incomplete package is discarded as a whole: leftovers must not be completed by a later, partly
+         * extracted package into a mixture of two versions */
+        aa_svc_rm_rf(AA_SVC_DIR);
         return AA_SVC_NONE;
     }
     if (aa_svc_mkdir_p(AA_SVC_RT) != 0) {
@@ -383,6 +414,11 @@ static int aa_svc_do_install(char slot)
     if (aa_svc_write_text(AA_SVC_RT "/slot", slottext) != 0) {
         (void)unlink(AA_SVC_REQUEST);
         return AA_SVC_ERROR;
+    }
+    {
+        char mark[512];
+        if (snprintf(mark, sizeof(mark), "%s/slot-%c/activated", AA_SVC_RT, slot) < (int)sizeof(mark))
+            (void)aa_svc_write_text(mark, "1\n");
     }
     aa_svc_rm_rf(AA_SVC_DIR);
     sync();

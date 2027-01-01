@@ -49,6 +49,9 @@ import time
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import usb_inventory as inventory  # noqa: E402  (the one list of files every USB check shares)
+
 try:
     import paramiko
 except ImportError:  # shown nicely by the GUI / CLI below
@@ -239,6 +242,9 @@ def reads_only(command):
 
 
 def payload_dir():
+    override = os.environ.get('NBT_AA_PAYLOAD_DIR')     # release entry point and tests: a private payload folder
+    if override:
+        return Path(override)
     base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
     return base / 'payload'
 
@@ -502,27 +508,48 @@ def load_manifest():
         raise InstallError('Payload missing: ' + str(manifest_path))
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     for entry in manifest['files']:
-        data = (directory / entry['source']).read_bytes()
+        try:
+            data = (directory / entry['source']).read_bytes()
+        except OSError:
+            raise InstallError('Payload file missing: ' + entry['source'])
         if hashlib.sha256(data).hexdigest() != entry['sha256']:
             raise InstallError('Payload damaged: ' + entry['source'])
         entry['data'] = data
     return manifest
 
 
+def validate_manifest(manifest):
+    """The payload as a whole, before anything is built from it (fail closed): unique sources and targets, sane
+    modes, no empty file, every target one the boot service handles, every mandatory slot file present."""
+    if manifest.get('layout') != 'slots':
+        raise InstallError(tr('old_payload'))
+    seen_sources, seen_targets = set(), set()
+    for entry in manifest['files']:
+        source, target, mode = entry['source'], entry['target'], str(entry['mode'])
+        if source in seen_sources or target in seen_targets:
+            raise InstallError('payload lists an entry twice: ' + source)
+        seen_sources.add(source)
+        seen_targets.add(target)
+        if not re.fullmatch(r'[0-7]{3}', mode):
+            raise InstallError('payload mode is not octal rwx: %s %s' % (source, mode))
+        if '..' in target.split('/'):
+            raise InstallError('payload target escapes its folder: ' + target)
+        if not (target.startswith('{slot}/') or target.startswith(PLUGIN_DIR + '/') or
+                target.startswith(RT_DIR + '/') or target in SRM_FILES):
+            raise InstallError('payload target not supported by the boot service: ' + target)
+        if not entry['data']:
+            raise InstallError('payload file is empty: ' + source)
+        if entry.get('size', len(entry['data'])) != len(entry['data']):
+            raise InstallError('payload size differs from its manifest: ' + source)
+    slot_names = {e['target'][len('{slot}/'):] for e in manifest['files'] if e['target'].startswith('{slot}/')}
+    missing = [n for n in MANDATORY_SLOT_BINARIES if n not in slot_names]
+    if missing:
+        raise InstallError('payload lacks mandatory slot files: ' + ', '.join(missing))
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # USB SWIP updates: build the tar from the same payload and write it to a USB drive or folder
-MANDATORY_SLOT_BINARIES = [
-    'libNbtAndroidAutoMain.so', 'boot.sh',
-    'native_service', 'oneplus_native',
-    'nbt_knob', 'nbt_hwvideo', 'nbt_cluster', 'decode_runner',
-    'accessory_window', 'fifo_http',
-    'nbt_decoder', 'nbt_carplay',
-    'nbt_wifi', 'nbt_btlink', 'nbt_iapgate',
-    'nbt_remote', 'nbt_keygen', 'nbt_reset',
-    'dropbear', 'sftp-server',
-    'nbt_hmi_peek',
-    'libnbt_a2i_shim.so',
-]
+MANDATORY_SLOT_BINARIES = list(inventory.MANDATORY_SLOT_BINARIES)   # = aa_svc_dir_complete() in aa_service.h
 
 
 def _swip_regular(name, mode, data):
@@ -581,15 +608,33 @@ def bootstrap_entries(manifest, srm=False):
     return [(e['target'], e['mode'], e['data']) for e in plugin]
 
 
-def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=False, method=None):
+def check_workflow_policy(workflow, slot, srm):
+    """The release workflows (clean, update) write slot B only: slot A (the v174 slot) is never a target, 'auto' could
+    pick it, and SRM (/var/opt/sys) is not part of a release."""
+    if workflow not in ('clean', 'update'):
+        raise InstallError('USB workflow must be clean or update, not %r' % (workflow,))
+    if slot != 'b':
+        raise InstallError('the %s workflow installs into slot B only (got %r): slot A is never written, and auto '
+                           'could choose it' % (workflow, slot))
+    if srm:
+        raise InstallError('SRM (/var/opt/sys) is not part of a USB release package')
+
+
+def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=False, method=None, workflow=None):
     """The SWIP tar: staged files under NbtAndroidAutoUpdate, bootstrap files, request last.
-    upgrade=True skips bootstrap_entries (the loader), preserving the existing loader on the car.
-    method='usb' with upgrade=True raises InstallError — USB installs require the full format."""
-    if upgrade and method == 'usb':
-        raise InstallError(
-            '--upgrade is prohibited for USB installs. '
-            'The USB SWIP must include the bootstrap loader and manifest for the boot service to apply it. '
-            'Use --upgrade only for SSH-based slot-only updates.')
+    workflow='clean': stock NBT without AACP: staged slot + staged loader/manifest + the loader/manifest written
+                      directly (nothing else could apply the staged slot).
+    workflow='update' (= upgrade=True): an installation whose loader has the boot service: the slot and the shared
+                      rt files only; the loader and manifest on the car are not touched.
+    workflow=None: the GUI's generic package (any slot, optional SRM), as before.
+    A USB update into anything but slot B is refused for both workflows (check_workflow_policy)."""
+    if upgrade and workflow is None:
+        workflow = 'update'
+    if workflow and action == 'install':
+        check_workflow_policy(workflow, slot, srm)
+    if upgrade and method == 'usb' and action == 'install' and slot != 'b':
+        raise InstallError('a USB update without the loader needs --slot b (slot A is never written)')
+    upgrade = workflow == 'update' if workflow else upgrade
     root_under_var = UPDATE_DIR[len('/var/'):]
     entries = []
     if action == 'uninstall':
@@ -599,6 +644,7 @@ def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=
             slot = 'auto'
         if slot not in ('a', 'b', 'auto'):
             raise InstallError('Install needs slot A, B or auto.')
+        validate_manifest(manifest)
         for rel, mode, data in staged_entries(manifest, slot, srm, upgrade):
             entries.append((root_under_var + '/' + rel, int(mode, 8), data))
         if not upgrade:
@@ -623,31 +669,75 @@ def build_swip_update(manifest, slot=None, srm=False, action='install', upgrade=
                         io.BytesIO(data))
     result = out.getvalue()
     if action == 'install':
-        _verify_swip(result, upgrade, srm)
+        _verify_swip(result, upgrade, srm, expect_request=('install %s\n' % slot).encode('ascii'))
+    else:
+        _verify_swip_uninstall(result)
     return result
 
 
-def _verify_swip(data, upgrade, srm=False):
-    """P0 release gate: verify the SWIP tar contains all mandatory components."""
+def _swip_members(data):
+    """[(relative path below <SWIP>/423/114/, TarInfo, bytes)] of the regular files; checks the SWIP frame."""
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         members = tar.getmembers()
-        names = [m.name for m in members]
-    slot_names = [n.rsplit('/', 1)[-1] for n in names if '/NbtAndroidAutoUpdate/slot/' in n]
-    missing = [b for b in MANDATORY_SLOT_BINARIES if b not in slot_names]
+        if len(members) < 3 or not members[0].issym() or members[0].linkname != SWIP_LINK_TARGET or \
+                members[0].name != '%s/%s' % (SWIP_PREFIX, SWIP_IDENT):
+            raise InstallError('SWIP release gate FAIL: the /var link entry is missing or wrong')
+        if members[1].name != SWIP_PREFIX or not members[1].isreg() or members[1].size != 0:
+            raise InstallError('SWIP release gate FAIL: the SWIP marker file is missing or wrong')
+        rows = []
+        prefix = '%s/%s/' % (SWIP_PREFIX, SWIP_IDENT)
+        for m in members[2:]:
+            if not m.isreg():
+                raise InstallError('SWIP release gate FAIL: %s is not a regular file' % m.name)
+            if not m.name.startswith(prefix) or '..' in m.name.split('/'):
+                raise InstallError('SWIP release gate FAIL: path outside the /var link: %s' % m.name)
+            rows.append((m.name[len(prefix):], m, tar.extractfile(m).read()))
+    return rows
+
+
+def _verify_swip_uninstall(data):
+    rows = _swip_members(data)
+    if len(rows) != 1 or rows[0][0] != UPDATE_DIR[len('/var/'):] + '/request' or rows[0][2] != b'uninstall\n':
+        raise InstallError('SWIP release gate FAIL: an uninstall package must hold exactly the uninstall request')
+
+
+def _verify_swip(data, upgrade, srm=False, expect_request=None):
+    """P0 release gate: verify the SWIP tar contains all mandatory components, and nothing forbidden."""
+    rows = _swip_members(data)
+    names = [r[0] for r in rows]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        raise InstallError('SWIP release gate FAIL: duplicate entries: %s' % ', '.join(dupes))
+    stage = UPDATE_DIR[len('/var/'):] + '/'
+    slot_rows = {n[len(stage + 'slot/'):]: (m, b) for n, m, b in rows if n.startswith(stage + 'slot/')}
+    missing = [b for b in MANDATORY_SLOT_BINARIES if b not in slot_rows]
     if missing:
         raise InstallError('SWIP release gate FAIL: mandatory slot binaries missing: %s' % ', '.join(missing))
-    for m in members:
-        leaf = m.name.rsplit('/', 1)[-1]
-        if m.isreg() and m.size == 0 and leaf in MANDATORY_SLOT_BINARIES:
-            raise InstallError('SWIP release gate FAIL: zero-size mandatory binary: %s' % leaf)
-    if not upgrade and not srm:
-        bootstrap = [n for n in names if '/Plugins/NbtAndroidAuto/' in n and '/NbtAndroidAutoUpdate/' not in n]
-        has_loader = any(n.endswith('/libNbtAndroidAuto.so') for n in bootstrap)
-        has_manifest = any(n.endswith('/NbtAndroidAuto.manifest') for n in bootstrap)
-        if not has_loader or not has_manifest:
-            raise InstallError('SWIP release gate FAIL: bootstrap loader or manifest missing from full SWIP')
-    if not members[-1].name.endswith('/request'):
+    for name, m, body in rows:
+        if m.size == 0 or not body:
+            raise InstallError('SWIP release gate FAIL: zero-size file: %s' % name)
+    if not srm:
+        for name in names:
+            if name.startswith(('opt/sys/', 'sys/')) or stage + 'sys/' in name or 'slot-a' in name:
+                raise InstallError('SWIP release gate FAIL: forbidden path in a package without SRM: %s' % name)
+    plugin_live = [n for n in names if n.startswith('opt/hmi/data/rw/Plugins/NbtAndroidAuto/')]
+    plugin_staged = [n for n in names if n.startswith(stage + 'plugin/')]
+    if upgrade:
+        if plugin_live or plugin_staged:
+            raise InstallError('SWIP release gate FAIL: an update package must not carry the loader or manifest')
+    elif not srm:
+        for leaf in ('libNbtAndroidAuto.so', 'NbtAndroidAuto.manifest'):
+            live = 'opt/hmi/data/rw/Plugins/NbtAndroidAuto/' + leaf
+            staged = stage + 'plugin/' + leaf
+            if live not in names or staged not in names:
+                raise InstallError('SWIP release gate FAIL: bootstrap loader or manifest missing from full SWIP')
+            bodies = {n: b for n, m, b in rows if n in (live, staged)}
+            if bodies[live] != bodies[staged]:
+                raise InstallError('SWIP release gate FAIL: %s differs between bootstrap and staging' % leaf)
+    if rows[-1][0] != stage + 'request':
         raise InstallError('SWIP release gate FAIL: request is not the last entry in the tar')
+    if expect_request is not None and rows[-1][2] != expect_request:
+        raise InstallError('SWIP release gate FAIL: request is %r, expected %r' % (rows[-1][2], expect_request))
 
 
 def _win_kernel32():
@@ -809,37 +899,56 @@ def format_fat32(root, log=print):
     return info
 
 
+USB_FREE_MARGIN = 1024 * 1024       # the target keeps at least this much free after the file
+
+
 def write_usb_update(target, manifest, slot=None, srm=False, action='install', log=print,
-                     format_first=False, allow_fixed=False, upgrade=False):
-    """Build the selected SWIP update and write it atomically as UPD12345.BIN to a folder or formatted USB drive."""
+                     format_first=False, allow_fixed=False, upgrade=False, workflow=None):
+    """Build the selected SWIP update and write it atomically as UPD12345.BIN to a folder or formatted USB drive.
+    The package is built and verified (release gate) before the target is touched; the target needs room for it;
+    the file is written as .tmp, flushed, renamed, read back and compared; a failed write leaves no .tmp and the
+    previous UPD12345.BIN unchanged."""
     name = USB_BIN
     if action == 'uninstall':
         data = build_swip_update(manifest, action='uninstall')
     else:
         if slot is None:
             slot = 'auto'
-        data = build_swip_update(manifest, slot, srm, upgrade=upgrade, method='usb')
+        data = build_swip_update(manifest, slot, srm, upgrade=upgrade, method='usb', workflow=workflow)
     root, info = check_drive(target, allow_fixed=allow_fixed, allow_unformatted=format_first)
     if format_first:
         info = format_fat32(root, log)
     elif info['fs'].upper() != FAT32:
         log('warning: %s is %s, not FAT32; the head unit may not read the update file' % (root, info['fs']))
+    destination = Path(root) / name
+    free = shutil.disk_usage(root).free
+    replaced = destination.stat().st_size if destination.is_file() else 0
+    if free + replaced < len(data) + USB_FREE_MARGIN:
+        raise InstallError('not enough room on %s: %d bytes free, the update needs %d' % (root, free, len(data)))
     digest = hashlib.sha256(data).hexdigest()
     if action == 'uninstall':
         detail = 'uninstall'
+    elif workflow:
+        detail = '%s workflow, slot %s' % (workflow, slot.upper())
     elif slot == 'auto':
         detail = 'slot auto (not in use), %s' % ('with SRM' if srm else 'without SRM')
     else:
         detail = 'slot %s, %s' % (slot.upper(), 'with SRM' if srm else 'without SRM')
     log('update file: %s (%d bytes, SHA-256 %s, version %s, %s)'
-        % (name, len(data), digest[:16], manifest.get('version', '?'), detail))
-    destination = Path(root) / name
+        % (name, len(data), digest[:16], manifest.get('version', '?') if manifest else '-', detail))
     tmp = Path(root) / (name + '.tmp')
-    with open(tmp, 'wb') as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, destination)
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, destination)
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise InstallError('could not write %s: %s' % (destination, exc))
     back = hashlib.sha256(destination.read_bytes()).hexdigest()
     if back != digest:
         raise InstallError('read-back of %s does not match what was written' % destination)
@@ -851,6 +960,7 @@ def write_usb_update(target, manifest, slot=None, srm=False, action='install', l
             old.unlink()
     log(tr('usb_done'))
     return destination
+
 
 def preflight(nbt, log, root):
     code, out, _ = nbt.run('uname -s; uname -m; uname -r', check=False)
@@ -1369,12 +1479,22 @@ def run_cli(args):
         if action == 'install' and usb_slot not in ('a', 'b', 'auto'):
             raise InstallError('USB install needs --slot a, --slot b or --slot auto')
         upgrade = getattr(args, 'upgrade', False)
+        workflow = getattr(args, 'usb_workflow', None)
+        if upgrade and workflow not in (None, 'update'):
+            raise InstallError('--upgrade means --usb-workflow update')
+        if upgrade:
+            workflow = 'update'
+        if action == 'install' and not (workflow or upgrade):
+            raise InstallError('USB install needs --usb-workflow clean (stock NBT without AACP: loader + slot B) or '
+                               '--usb-workflow update (existing installation: slot B only, loader kept)')
+        if workflow and action == 'install' and not args.slot:
+            usb_slot = 'b'
         if args.dry_run:
             if action == 'uninstall':
                 data = build_swip_update(manifest, action='uninstall')
                 label = 'uninstall'
             else:
-                data = build_swip_update(manifest, usb_slot, srm=args.srm, upgrade=upgrade, method='usb')
+                data = build_swip_update(manifest, usb_slot, srm=args.srm, upgrade=upgrade, method='usb', workflow=workflow)
                 label = 'slot %s, %s%s' % (usb_slot.upper(), 'with SRM' if args.srm else 'without SRM',
                                             ', upgrade (loader preserved)' if upgrade else '')
             print('DRY RUN: would write %s (%d bytes, SHA-256 %s, %s) to %s' % (
@@ -1382,7 +1502,7 @@ def run_cli(args):
                 len(data), hashlib.sha256(data).hexdigest()[:16], label, args.drive))
             return
         write_usb_update(args.drive, manifest, usb_slot, srm=args.srm, action=action,
-                         format_first=args.format, upgrade=upgrade)
+                         format_first=args.format, upgrade=upgrade, workflow=workflow)
         return
     if args.dry_run and args.cli == 'reboot':
         print('  dry run, no reboot')
@@ -1680,7 +1800,11 @@ def main():
     parser.add_argument('--srm', action='store_true',
                         help='install: also write the SRM support (/var/opt/sys/libnbt_aa_guard.so, srm.cfg; hook is in the slot)')
     parser.add_argument('--upgrade', action='store_true',
-                        help='USB method: upgrade-only package that preserves the existing loader on the car')
+                        help='USB method: same as --usb-workflow update')
+    parser.add_argument('--usb-workflow', choices=['clean', 'update'],
+                        help='USB method, install: clean = stock NBT without AACP (loader + manifest + slot B); '
+                             'update = existing installation whose loader has the boot service (slot B only, loader '
+                             'kept). Both write slot B only and never SRM.')
     parser.add_argument('--drive',
                         help='USB method: target drive root (E:) or folder to receive the generated update file')
     parser.add_argument('--format', action='store_true',

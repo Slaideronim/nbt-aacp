@@ -34,7 +34,11 @@ def local():
 def version_header():
     """version_info.h, for the Information page."""
     commit = git("rev-parse", "--short=8", "HEAD") + ("+DIRTY" if git("status", "--porcelain") else "")
-    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    # SOURCE_DATE_EPOCH (reproducible builds): the same stamp for the same commit instead of the wall clock
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    when = datetime.datetime.fromtimestamp(int(epoch), datetime.timezone.utc) if epoch else \
+        datetime.datetime.now(datetime.timezone.utc)
+    now = when.strftime("%Y-%m-%d %H:%M UTC")
     return "".join('#define %s "%s"\n' % item for item in (
         ("NBT_COMMIT", commit), ("NBT_COMMIT_DATE", git("log", "-1", "--format=%cs")), ("NBT_COMPILED_ON", now)))
 

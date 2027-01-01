@@ -1,0 +1,36 @@
+# PROGRESS (resume from here after compaction)
+Branch: feature/nbt-usb-branding-release (base 4e9d636a). Repo: /workspace/private-Git/bmw/nbt-aacp. Build host: ssh vmhost (docker only there). Isolated build dir: vmhost:/tmp/nbt-usb-build, logs vmhost:/tmp/nbt-usb-logs (run_build.sh <id> -> build-<id>.log). Sync: /tmp/sync_usb.sh (container /tmp, recreate if lost: shallow clone .git + tracked/untracked files tar).
+Do NOT touch rc3 build, releases/, release/. Worktree only; no commits by S1.
+
+## Stage 1 (Subagent 1 owner)  status: IMPLEMENTED IN TREE, build #2 running (started 2027-01-01 ~01:55), docs pending
+### Evidence (CONFIRMED)
+- Boot service (aa_service.h) is INSIDE the loader libNbtAndroidAuto.so; it only swaps already-extracted dirs. The AGENTS.md cause "upgrade excluded bootstrap so the boot service could not extract the 5 files" is refuted: extraction is BMW's SWIP extractor, not our service.
+- release/UPD12345.BIN (a166b174, 12-31) loader=13261/3286902679 (= v174 loader, strings: only main.so check, NO 22-file staging check), manifest 1050 CRLF (content == repo manifest 1026 LF modulo EOL). releases/2026.12.31 was an SRM package (guard+srm.cfg under /opt/sys, loader 13563). FINAL-118acb62 loader 13261, manifest 1026.
+- Repo build produces loader ~13935 (with staging check) -> shipped packages carried an older loader, so on-car 22-file gate never existed on cars with 13261 loader.
+- Old loader explicit 'install b' same-version re-extraction (USB left in) reinstalls/re-selects; same-version text skip could leave an incomplete slot forever.
+### Changes made
+- src/srm/aa_service.h: shared aa_svc_dir_complete (22 names), incomplete staging => discard whole staged pkg, skip-redundant only when slot complete (+activated mark for explicit slot), 'activated' mark written last. test_aa_service_host.c 82 checks pass.
+- scripts/build_remote.py: SOURCE_DATE_EPOCH for compile stamp (reproducibility).
+- installer: usb_inventory.py (single inventory), verify_usb_package.py (independent verifier), usb_fixtures.py, svc_driver.c, test_usb_release.py (80 tests), test_installer_guard.py hermetic (195 ok); nbt_aa_installer.py (workflows clean/update, policy slot B only, no SRM, validate_manifest, write_usb_update free-space+tmp cleanup, CLI --usb-workflow), make_payload.py --out.
+- scripts/build_usb_release.py = release entry point (fail-closed).
+### TODO
+build #2 -> run entry point (--allow-dirty) -> artifacts+sha; docs (USB_INSTALLER_FROM_SCRATCH_RU.md, USB_INSTALLATION_RU.md, BUILD_RUNBOOK.md root+docs, AGENTS.md, RECOVERY.md claim fixes); entry-point failure tests; mutation checks; final report.
+### Incident
+S1 ran `docker kill` on all running containers on vmhost by mistake (xargs); verified nginx/vaultwarden/devbox still Up (11d/3w); only the nbt builder container was stopped. Report to coordinator.
+
+## Build #2 result
+build #2 EXIT=0 (34m30s). Loader 14488 B cksum 1287091281. Release (DIRTY test build) build/usb-release/2026.12.31-FINAL-4e9d636a+DIRTY-5a7429cb: clean 35ed9569..., update 73619163..., uninstall e1dfb958...; verify OK, sha256sum -c OK.
+Not done: clean rebuild #3 reproducibility compare; build/status/clean of usb_build_host.sh only partly exercised (fetch verified).
+Manual docs/USB_INSTALLER_FROM_SCRATCH_RU.md written.
+
+## Coordinator checkpoint (2027-01-01)
+Independent re-run by coordinator: test_usb_release.py 91 OK; test_installer_guard.py all passed. aa_service.h diff reviewed: boot service only (not SRM guard).
+S1 resumed for: --reference-loader option, clean rebuild #3 compare, usb_build_host.sh build/status/clean, fail-closed entry-point tests, no-SRM entries check.
+Next: S2 independent verification of Stage 1 -> commit Stage 1 checkpoint -> Stage 2 (S2 owner).
+
+## Coordinator follow-up (done)
+1. --reference-loader FILE: accepts only 13261 B / cksum 3286902679; extra folder clean-install-reference-loader/; verifier flag --reference-loader; update never carries loader; HEAD loader default, NOT vehicle-proven. Tests: accept, 3 reject cases + missing file, verifier flag not an excuse (mutation checked: cksum check removed -> caught). Positive test uses a crafted 13261/3286902679 stand-in (GF(2) solved), never the real v174 bytes.
+2. Rebuild #3 (fresh /tmp/nbt-usb-build3, same commit, SOURCE_DATE_EPOCH): 446 files, 441 identical, 5 differ: dropbear, sftp-server, oneplus_native, nbt_carplay (embedded qnx-build-<time> dir name), NbtAndroidAuto_ALL_Texts.zip (zip mtimes). Loader identical (14488 B / 1287091281). NOT byte-reproducible; fix untried.
+3. usb_build_host.sh: sync --worktree, local, build, status, fetch, clean all exercised. Bug found+fixed: single-quoted log name gave literal build-$1.log (rendering re-verified, not re-run in a build). Entry-point fail-closed tests added: tampered finished BINs (content bytes of 8 members x 2 workflows), missing pem/ca/disable_aacp source, SHA256SUMS mismatch.
+4. SRM: src/srm/aa_service.h = shared boot service (compiled into loader AND guard). It contains pre-existing /var/opt/sys branches (staged sys/, uninstall of OUR srm.cfg/guard); my diff touches none (git diff grep). Our packages never stage sys/. No SRM artifacts in any produced SWIP (clean/update/uninstall/reference variant listed; only hook-named entry is slot/libnbt_aa_hook.so in slot-b). Test asserts it.
+5. No broad docker kill; only my own build container ran (no kills this round).

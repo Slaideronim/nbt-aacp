@@ -117,10 +117,14 @@ def main():
     parser.add_argument('--built', type=Path, help='output folder of scripts/build_all.py')
     parser.add_argument('--pem-dir', type=Path, default=OUT / 'slot' if (OUT / 'slot' / 'cert.pem').is_file() else OUT / 'rt',
                         help='folder with cert.pem, key.pem, ca.pem')
+    parser.add_argument('--out', type=Path, default=OUT,
+                        help='payload folder to (re)create (default: installer/payload); a release run uses a private '
+                             'temporary folder so the developer payload is not touched')
     parser.add_argument('--decoder', type=Path,
                         help='nbt_decoder to include (decoder mode). Default: the one --built has '
                              '(src/android_auto/decoder/nbt_decoder.c)')
     args = parser.parse_args()
+    out_dir = args.out.resolve()
     version = args.version or build_version()
     if args.built:
         files = built_files(args.built.resolve(), args.pem_dir.resolve())
@@ -223,8 +227,8 @@ def main():
     if remote_conf.is_file():
         files = list(files) + [(remote_conf, 'slot/remote.conf', SLOT + '/remote.conf', '600')]
         print('including', remote_conf, '(owner credentials, slot-specific)')
-    if OUT.exists():
-        shutil.rmtree(OUT)
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
     entries = []
     for source, name, target, mode in files:
         if name == 'srm/srm.cfg':
@@ -233,7 +237,7 @@ def main():
             data = pems[name] if name in pems else source.read_bytes()
         if name.endswith('.sh'):
             data = data.replace(b'\r\n', b'\n')     # the car's shell does not accept CR
-        destination = OUT / name
+        destination = out_dir / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
         entries.append({'source': name, 'target': target, 'mode': mode, 'size': len(data),
@@ -241,9 +245,9 @@ def main():
         print('%-42s %8d' % (name, len(data)))
     # layout "slots": the installer refuses a payload without it (and an older installer this one, as its targets
     # name {slot})
-    (OUT / 'manifest.json').write_text(json.dumps({'version': version, 'layout': 'slots', 'files': entries}, indent=2),
+    (out_dir / 'manifest.json').write_text(json.dumps({'version': version, 'layout': 'slots', 'files': entries}, indent=2),
                                        encoding='utf-8')
-    print('payload', version, '->', OUT)
+    print('payload', version, '->', out_dir)
 
 
 if __name__ == '__main__':

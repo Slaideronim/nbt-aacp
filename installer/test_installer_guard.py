@@ -18,6 +18,13 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nbt_aa_installer as m  # noqa: E402
+import atexit  # noqa: E402
+import usb_fixtures as fx  # noqa: E402
+
+# a private payload folder (installer/payload is a developer's leftover, not a test input)
+_FIXTURE = fx.Sources('2027.01.01-FINAL-aaaaaaaa+CLEAN')
+os.environ['NBT_AA_PAYLOAD_DIR'] = str(_FIXTURE.payload)
+atexit.register(_FIXTURE.cleanup)
 
 FAILED = []
 
@@ -385,12 +392,16 @@ check(m.RT_DIR[1:] + '/logs/capture-last.log: street name x1' in privacy and 'na
       'zip: privacy.txt names the changed files')
 check(m.tr('privacy_done') % 6 in said, 'zip: the window says how many places')
 
-# --- P0: USB + upgrade prohibition (the root cause of failed slot B installations)
-try:
-    m.build_swip_update(manifest, 'b', False, upgrade=True, method='usb')
-    check(False, 'P0 USB+upgrade: should have raised InstallError')
-except m.InstallError as exc:
-    check('prohibited' in str(exc).lower(), 'P0 USB+upgrade: raises InstallError with "prohibited"')
+# --- P0: USB update without the loader (workflow "update"): slot B only, never auto / slot A
+# (2026-12-31 claimed a blanket prohibition; the boot service lives in the loader already on the car, so an update
+# package is applied by it. What is refused is any target that could be slot A.)
+for bad_slot in ('auto', 'a', None):
+    try:
+        m.build_swip_update(manifest, bad_slot, False, upgrade=True, method='usb')
+        check(False, 'P0 USB+upgrade slot %s: should have raised InstallError' % bad_slot)
+    except m.InstallError as exc:
+        check('slot' in str(exc).lower(), 'P0 USB+upgrade slot %s: refused (%s)' % (bad_slot, str(exc)[:50]))
+check(bool(m.build_swip_update(manifest, 'b', False, upgrade=True, method='usb')), 'P0 USB+upgrade slot b: built')
 
 # --- P0: full USB SWIP contains all 22 mandatory slot binaries (synced with aa_service.h)
 data = m.build_swip_update(manifest, 'b', False, method='usb')

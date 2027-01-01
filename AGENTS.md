@@ -23,53 +23,87 @@ BMW X5 F15 xDrive40d 2014, HU_NBT Classic ID4, QNX 6.5 x86.
 | Docker image | `nbt-final-builder:latest` (Debian Bookworm amd64, i386 multilib) |
 | QNX SDK mount | Host `/tmp/qnx-rootfs/opt/qnx650` → container `/sdk/qnx` |
 | QNX config mount | Host `/tmp/qnx-rootfs/etc/qnx` → container `/etc/qnx` |
-| Source mount | Host `/tmp/nbt-rc3-build` → container `/build` |
+| Source mount | Host `/tmp/nbt-usb-build` (isolated, per build) → container `/build` |
 | SSH alias | `vmhost` → 172.17.0.1 (user slaideroot) |
 | Cross-compiler | `qcc -V4.4.2,gcc_ntox86` |
 | Emulation | QEMU user-mode `qemu-x86_64-static` |
 | Git remote | `origin` = github-personal:Slaideronim/nbt-aacp, `upstream` = valinet/nbt-aacp |
-| Branch | `feature/nbt-f15-stability` |
+| Branch | `feature/nbt-usb-branding-release` (base `feature/nbt-f15-stability`) |
 
 ## Quick build
 
+Canonical, verified command lines: [BUILD_RUNBOOK.md](BUILD_RUNBOOK.md) (the release path is section 7 to 11 there).
+Use an isolated build folder per build (`/tmp/nbt-usb-build`); never reuse or modify `/tmp/nbt-rc3-build`, `releases/`
+or `release/`.
+
 ```bash
-ssh vmhost 'cd /tmp/nbt-rc3-build && \
-  docker run --rm --platform linux/amd64 \
-    -v /tmp/nbt-rc3-build:/build \
+ssh vmhost 'docker run --rm --platform linux/amd64 \
+    -v /tmp/nbt-usb-build:/build \
     -v /tmp/qnx-rootfs/opt/qnx650:/sdk/qnx \
     -v /tmp/qnx-rootfs/etc/qnx:/etc/qnx \
-    -e NBT_QNX650=/sdk/qnx \
-    -e QNX_CONFIGURATION=/etc/qnx \
-    -e QNX_HOST=/sdk/qnx/host/linux/x86 \
-    -e QNX_TARGET=/sdk/qnx/target/qnx6 \
+    -e NBT_QNX650=/sdk/qnx -e QNX_CONFIGURATION=/etc/qnx \
+    -e QNX_HOST=/sdk/qnx/host/linux/x86 -e QNX_TARGET=/sdk/qnx/target/qnx6 \
+    -e SOURCE_DATE_EPOCH=<commit time, git log -1 --format=%ct> \
     nbt-final-builder:latest \
-    bash -c "\
-      chmod 777 /sdk/qnx/license/ 2>/dev/null; \
-      chmod 777 /etc/qnx/license/ 2>/dev/null; \
-      git config --global --add safe.directory /build && \
-      cd /build && \
+    bash -c "chmod 777 /sdk/qnx/license/ /etc/qnx/license/ 2>/dev/null; \
+      git config --global --add safe.directory /build && cd /build && \
       python3 scripts/build_all.py --jobs 1 --final"'
 ```
 
-## Payload and USB package
+(`sudo -n docker` on the build host.) `--jobs 1` is required.
+
+## USB release package: one entry point
 
 ```bash
-# Payload (on host, in /tmp/nbt-rc3-build)
-python3 installer/make_payload.py \
-  "YYYY.MM.DD-FINAL-$(git rev-parse --short=8 HEAD)+CLEAN" \
-  --built build/qnx-build-<timestamp> \
-  --pem-dir local/pem
-
-# Full install USB (slot B, includes loader) — the ONLY format for USB installs
-python3 installer/nbt_aa_installer.py \
-  --cli install --method usb --slot b \
-  --drive /path/to/output/
+python3 scripts/build_usb_release.py --built build/qnx-build-<timestamp>      # committed clean HEAD => +CLEAN
+python3 scripts/build_usb_release.py --built build/qnx-build-<timestamp> --allow-dirty   # test build => +DIRTY-<id>
 ```
 
-**USB installs MUST use full format** (without `--upgrade`). The `--upgrade` flag is prohibited
-for USB and will raise an error. It may only be used for SSH-based slot-only updates where the
-existing loader on the car is already correct. History: upgrade-only USB SWIPs exclude the bootstrap
-loader and manifest; without them the boot service cannot apply the update.
+It builds three packages (`clean-install`, `update`, `uninstall`), checks each finished `UPD12345.BIN` with the
+independent `installer/verify_usb_package.py` against the build output, runs the clean package through the production
+boot service on an isolated filesystem and refuses (non-zero, no output left) on anything wrong. The lists it checks
+are in `installer/usb_inventory.py` (38 slot files incl. `version`, 22 mandatory, 5 runtime files, loader + manifest).
+Do not call `make_payload.py` + `nbt_aa_installer.py --method usb` by hand for a release.
+
+Two workflows, never silently equal (both write **slot B only**, never slot A, never SRM):
+
+| | `clean` (stock NBT without AACP) | `update` (existing installation) |
+|---|---|---|
+| loader + manifest | yes (the build's; written directly and staged) | no (the car's existing ones stay) |
+| needs | nothing | a loader that already has the boot service (v174 loader 13261 bytes has it) |
+| request | `install b` | `install b` |
+
+CLI: `python3 installer/nbt_aa_installer.py --cli install --method usb --drive <dir> --usb-workflow clean|update`
+(`--upgrade` = `--usb-workflow update`; the workflow is mandatory for USB installs).
+
+## USB install failure history (what is confirmed and what is not)
+
+Confirmed from the repository (`docs/USB_INSTALLER_FROM_SCRATCH_RU.md` section 20 has the evidence):
+
+- The boot service (`src/srm/aa_service.h`) is compiled **into the loader** `libNbtAndroidAuto.so`. It never extracts
+  anything: BMW's SWIP extractor writes the tar below `/var`; the service only swaps the directories that are already
+  staged (`NbtAndroidAutoUpdate/slot` -> `slot-b`) at the next iDrive start. So "the 5 binaries were not extracted
+  because the SWIP lacked the bootstrap loader" (the earlier entry here) is **refuted**: an update package without the
+  loader is applied by the loader already on the car if that loader has the service.
+- Before 2026-12-31 the service checked only `libNbtAndroidAutoMain.so` before swapping a slot. Any staged directory
+  that had that one file, but lacked binaries, became the slot (and the 2-minute proof marked it proven).
+- `release/UPD12345.BIN` (built 2026-12-31 14:49, after that fix) still carried the 13261-byte loader (the same bytes as
+  FINAL-118acb62 of 2026-12-30, i.e. a loader without the completeness check), not the loader the repo's own build
+  makes (13935 bytes in the rc3 build folder). A car running that loader never had the 22-file staging check; the only
+  guards left on such a car are `boot.sh` (7 files) and the proof thread.
+- `releases/2026.12.31` was an SRM package (guard + `srm.cfg` under `/opt/sys`): not a valid release (P0).
+
+Not established (hypotheses, vehicle logs needed): why exactly `nbt_remote`, `nbt_knob`, `nbt_cluster`, `nbt_hwvideo`,
+`decode_runner` (five consecutive entries of the tar) were absent from RC4's slot B; what makes a reboot loop while a
+USB stick is in (candidates: the extractor re-running with the stick left in, the runtime handling of the stick);
+whether the extractor keeps going after a failed write.
+
+Key rules:
+- A full archive does NOT prove a full installed slot; a successful build + host tests do NOT prove a USB install.
+  Status words: SOFTWARE VERIFIED / VEHICLE VALIDATION PENDING.
+- Verify the actual car state (read-only) after installation; the commands are in `docs/USB_INSTALLER_FROM_SCRATCH_RU.md`
+  section 18.
+- The slot crash-guard (`unproven` mark, 2 minutes) is NOT a rollback and is not claimed to be one.
 
 ## USB install verification (read-only SSH)
 
@@ -82,26 +116,11 @@ ssh root@<ip> 'cat /var/opt/hmi/data/rw/NbtAndroidAutoRT/slot && echo && \
   ls -la /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/'
 ```
 
-Mandatory slot binaries (all must exist with non-zero size): `native_service`, `oneplus_native`,
-`nbt_knob`, `nbt_hwvideo`, `decode_runner`, `nbt_cluster`, `nbt_remote`, `libNbtAndroidAutoMain.so`,
-`boot.sh`.
-
-## USB install failure history
-
-| Date | Build | Problem | Root cause |
-|------|-------|---------|------------|
-| 2026-12-29 | RC2 | 5 binaries missing on car | `--upgrade` flag excluded bootstrap; boot service did not apply update |
-| 2026-12-30 | RC3 | Same 5 missing | Same root cause; archive was full but USB SWIP format was upgrade-only |
-| 2026-12-31 | RC4 | Fixed | Rebuilt without `--upgrade`; added USB+upgrade prohibition and release gate |
-
-The 5 binaries that were missing: `nbt_remote`, `nbt_knob`, `nbt_cluster`, `nbt_hwvideo`, `decode_runner`.
-They were present in the archive but the boot service never extracted them because the SWIP lacked
-the bootstrap loader (`libNbtAndroidAuto.so`) and manifest (`NbtAndroidAuto.manifest`).
-
-**Key rules:**
-- A full archive does NOT prove a full installed slot.
-- Successful build + host tests do NOT prove successful USB installation.
-- Always verify the actual car state with the SSH command above after installation.
+Mandatory slot files (all must exist with non-zero size, 22): `libNbtAndroidAutoMain.so`, `boot.sh`, `native_service`,
+`oneplus_native`, `nbt_knob`, `nbt_hwvideo`, `nbt_cluster`, `decode_runner`, `accessory_window`, `fifo_http`,
+`nbt_decoder`, `nbt_carplay`, `nbt_wifi`, `nbt_btlink`, `nbt_iapgate`, `nbt_remote`, `nbt_keygen`, `nbt_reset`,
+`dropbear`, `sftp-server`, `nbt_hmi_peek`, `libnbt_a2i_shim.so` (= `aa_svc_dir_complete()`; a file installed by
+the service adds `activated`).
 
 ## Wireless AA / Bluetooth status
 
