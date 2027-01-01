@@ -1581,6 +1581,12 @@ public:
             slotLine((char)('a'+i),g_slot,line,sizeof(line));
             app->updateModel(kAboutSlotModel[i],line);
         }
+        {   // "Version: 2027.01.01": the release of the slot in use (or the selected one), never a commit or a build label
+            char v[64],text[96];
+            slotVersion(g_slot=='a'||g_slot=='b'?g_slot:slotSelected(),v,sizeof(v));userVersion(v);
+            snprintf(text,sizeof(text),"Version: %s",v[0]?v:"-");
+            app->updateModel(kAboutVersionModel,text);
+        }
         g_aboutSlot=slotOther(g_slot);
         bmw::TextID tb(g_aboutSlot=='a'?kTxtUseSlotA:kTxtUseSlotB);app->updateModel(kAboutButtonModel,tb);
         bmw::TextID tq(g_aboutSlot=='a'?kTxtAskSlotA:kTxtAskSlotB);app->updateModel(kSlotAskModel,tq);

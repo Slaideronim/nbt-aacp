@@ -864,9 +864,11 @@ static void testUpdate() {
     const string upd = root + NBT_UPDATE;
     const string err = update::install(p, root, info, 0, false, &log, &slot);
     struct stat st;
-    check("says what it does", err.empty() && slot == 0 && log.all.find("Package 2026.12.17-test, 5 files\nStaging for the slot not in use") == 0 &&
+    check("says what it does", err.empty() && slot == 0 && log.all.find("Package 2026.12.17, 5 files\nStaging for the slot not in use") == 0 &&
           log.all.find("  stage boot.sh") != string::npos && log.all.find("Staged 5 files") != string::npos &&
           log.all.find("the loader and the manifest swapped in") != string::npos);
+    check("the log shows the release, not the technical version", update::userVersion("2027.01.01-FINAL-4e9d636a+DIRTY-5a7429cb") == "2027.01.01" &&
+          log.all.find("test") == string::npos && log.all.find("Package 2026.12.17-") == string::npos);
     check("staged for the boot service", theFile(upd + "/slot/boot.sh") == boot && theFile(upd + "/slot/libNbtAndroidAutoMain.so") == so &&
           theFile(upd + "/slot/version") == "2026.12.17-test\n" && theFile(upd + "/rt/wifi-firmware/f.bin") == "fw" &&
           theFile(upd + "/plugin/libNbtAndroidAuto.so") == "new loader" && theFile(upd + "/plugin/NbtAndroidAuto.manifest") == "manifest" &&

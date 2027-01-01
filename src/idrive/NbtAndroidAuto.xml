@@ -174,6 +174,7 @@
       <textIdModel id="1027" textId="144" preinst="false"/>
       <textIdModel id="1029" textId="145" preinst="false"/>
       <textIdModel id="1031" textId="146" preinst="false"/>
+      <raDataModel id="1035"/>
       <textIdModel id="1033" textId="147" preinst="false"/>
 
       <raDataModel id="1041"/>
@@ -581,9 +582,10 @@
            page's focus); one button for the slot not in use, greyed out while that slot is empty -->
       <hmiState id="52" parentId="42" textModel="1027" text="About">
         <components>
-          <label id="1028" model="1029" text="NBT AACP, CarPlay and Android Auto for BMW NBT"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="1030" model="1031" text="&#169; 2027 Slaider. All rights reserved."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="1032" model="1033" text="contact @mrSlaider"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1028" model="1029" text="NBT AACP by Slaider"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1030" model="1031" text="CarPlay and Android Auto for BMW NBT"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1032" model="1033" text="Contact: @mrSlaider"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1034" model="1035" text="Version:"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1040" model="1041" text="Slot A (in use):"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1042" model="1043" text="Slot B:"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <button id="1044" action="1045" model="1046" text="Reboot and use slot B"/>

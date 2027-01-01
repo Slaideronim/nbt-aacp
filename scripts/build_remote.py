@@ -7,8 +7,7 @@
 
 The end of the file is the pack, its size (8 hex digits) and "NBTPACK1"; the pack is "<path>\\n<size>\\n<data>" for each
 file. nbt_remote writes them next to itself (nbt-remote/) when it starts. In it: src/remote/wwwroot, src/remote/lang
-and static/logo.png, the car's icon of CarPlay, local/carplay.oem-icon.png (local/ is
-not committed; none: no logo). In a second worktree without local/, the main one's is used.
+(the page's logo is the committed static/logo.svg: nothing from local/).
 """
 import argparse
 import datetime
@@ -52,11 +51,6 @@ def pack():
                 if path.suffix in (".html", ".js", ".css", ".json", ".txt"):
                     data = data.replace(b"\r\n", b"\n")
                 files[path.relative_to(SOURCE).as_posix()] = data
-    logo = local() / "carplay.oem-icon.png"
-    if logo.is_file():
-        files["wwwroot/static/logo.png"] = logo.read_bytes()
-    else:
-        print("no logo:", logo, "is missing")
     return b"".join(b"%s\n%d\n" % (name.encode(), len(data)) + data for name, data in files.items()), len(files)
 
 

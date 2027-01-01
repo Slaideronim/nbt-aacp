@@ -80,6 +80,11 @@ static inline void slotVersion(char slot,char* out,size_t size) {
     out[n>0?n:0]=0;
     for(char* c=out;*c;++c)if(*c=='\n'||*c=='\r'){*c=0;break;}
 }
+// the release a user knows: "2027.01.01-FINAL-4e9d636a+CLEAN" -> "2027.01.01" (up to the first '-', '+' or blank; the same
+// rule as scripts/product_info.py user_version()); commit and CLEAN / DIRTY stay in the slot's version file
+static inline void userVersion(char* v) {
+    for(char* c=v;*c;++c)if(*c=='-'||*c=='+'||*c==' '||*c=='\t'){*c=0;break;}
+}
 enum Flag { kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFlagSw, kFlag30, kFlagFps,
             kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagFavFirst,
             kFlagNavPhone, kFlagResumeOff, kFlagVoiceOff, kFlagMediaPhone, kFlagSessionLogs,
@@ -326,7 +331,7 @@ static inline void writeGainLive(int i) {
     close(fd);
     rename(tmp,live);
 }
-const unsigned kAboutSlotModel[2]={1041,1043}, kAboutButton=1044, kAboutButtonModel=1046, kSlotAskModel=1051;
+const unsigned kAboutSlotModel[2]={1041,1043}, kAboutButton=1044, kAboutButtonModel=1046, kSlotAskModel=1051, kAboutVersionModel=1035;
 const unsigned kLogModel[4]={1098,1099,1100,1101};   // Logging's grey lines
 const long long kLogLimit=5LL*1024*1024;
 // the session logs and the bytes of one logs folder (missing: nothing)
@@ -382,7 +387,7 @@ static inline bool resetAll() {
 // About's line of slot 'a' / 'b'; running: the slot in use or 0. "(in use, srm)": loaded through the SRM part
 // (user 2026-12-22)
 static inline void slotLine(char s,char running,char* line,size_t size) {
-    char v[64];slotVersion(s,v,sizeof(v));
+    char v[64];slotVersion(s,v,sizeof(v));userVersion(v);
     bool srm=false;
     if(s==running){const int fd=openRam(kSlotSrm);if(fd>=0){srm=true;close(fd);}}
     if(!slotHas(s,kSlotMain))snprintf(line,size,"Slot %c: empty",s-'a'+'A');

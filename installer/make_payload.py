@@ -105,8 +105,10 @@ def build_version(base=None):
     <UTC date>-<commit>; then +CLEAN when the working tree has no change (no modified or new file git sees) and the
     commit is on the remote (a remote branch contains it), else +DIRTY (also without git)."""
     commit = git('rev-parse', '--short=8', 'HEAD')
-    if not base:
-        base = time.strftime('%Y.%m.%d', time.gmtime()) + ('-' + commit if commit else '')
+    if not base:   # the release number has one source: VERSION (scripts/product_info.py)
+        sys.path.insert(0, str(REPO / 'scripts'))
+        import product_info
+        base = product_info.release_version(REPO) + ('-' + commit if commit else '')
     clean = bool(commit) and git('status', '--porcelain') == '' and bool(git('branch', '-r', '--contains', 'HEAD'))
     return base + ('+CLEAN' if clean else '+DIRTY')
 

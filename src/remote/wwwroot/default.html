@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-	<title>[[_appName]] - [[_vendorName]]</title>
+	<title>[[_productName]]</title>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-	<link type="image/png" rel="shortcut icon" href="/static/logo.png">
+	<link type="image/svg+xml" rel="icon" href="/static/logo.svg">
     <link rel="stylesheet" href="/static/index.css">
 	<link rel="stylesheet" href="/static/bootstrap.min.css">
     <link rel="stylesheet" href="/static/fa/css/all.min.css">
@@ -14,7 +14,7 @@
     <div class="container">
         <nav class="container navbar navbar-expand-md navbar-dark pt-1 px-1" style="z-index: 1000; pointer-events: none;">
 			<a class="navbar-brand" href="/">
-				<img id="mainLogo" src="/static/logo.png" alt="[[_appName]] - [[_vendorName]]" style="width:40px; pointer-events: auto;" data-path="/"/>
+				<img id="mainLogo" src="/static/logo.svg" alt="[[_productName]]" style="width:40px; pointer-events: auto;" data-path="/"/>
 			</a>
 			<ul class="navbar-nav ms-auto">
                 <li class="nav-item">
@@ -53,7 +53,7 @@
                     <div class="card-body">
                         <form id="updateForm">
                             <div class="mb-3">
-                                <label for="fileInput" class="form-label">[[The Windows installer of NBT Android Auto / CarPlay (.exe):]]</label>
+                                <label for="fileInput" class="form-label">[[The Windows installer of NBT AACP by Slaider (.exe):]]</label>
                                 <input type="file" class="form-control" id="fileInput" required>
                                 <div class="form-text" id="updateVersion"></div>
                             </div>
@@ -119,14 +119,13 @@
             <div class="tab-pane fade" id="about" role="tabpanel" aria-labelledby="about-tab">
                 <div class="card">
                     <div class="card-body">
-                        <h4>[[_appName]]</h4>
+                        <h4>[[_productName]]</h4>
+                        [[_productTagline]]<br/>
+                        [[Contact]]: [[_contact]]<br/>
+                        [[Version]]: [[_userVersion]]<br/>
                         [[_systemUptime]]<br/>
                         [[Installed package]]: [[_packageVersion]]<br/>
-                        [[Name]]: [[_proj_name]]<br/>
-                        [[Repo]]: [[_proj_repo]]<br/>
-                        [[Commit]]: [[_proj_commit]]<br/>
-                        [[Date]]: [[_proj_commit_dt]]<br/>
-                        [[Compiled]]: [[_proj_compiledOn]]<br/>
+                        <a href="/static/licenses.html" target="_blank" rel="noopener">[[Licenses]]</a>
                     </div>
                 </div>
             </div>

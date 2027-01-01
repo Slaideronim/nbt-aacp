@@ -99,7 +99,7 @@ async function Updates_Unpack(blob) {
     return new Uint8Array(await new Response(blob.stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
 }
 async function Updates_Package(file) {       // resolves to { version, files, blob }; throws what is wrong
-    const not = "[[This is not an installer of NBT Android Auto / CarPlay, or one this page cannot read.]]";
+    const not = "[[This is not an installer of NBT AACP by Slaider, or one this page cannot read.]]";
     const magic = [0x4D, 0x45, 0x49, 0x0C, 0x0B, 0x0A, 0x0B, 0x0E], cookie = 88, from = Math.max(0, file.size - 65536);
     const end = new Uint8Array(await file.slice(from).arrayBuffer());
     let at = end.length - cookie;
@@ -139,8 +139,8 @@ document.getElementById("fileInput").addEventListener("change", async (e) => {
     if (!file) return;
     try {
         updates_package = await Updates_Package(file);
-        text.textContent = "[[In this file:]] " + updates_package.version + " (" + updates_package.files + " [[files]], " + Files_Size(updates_package.blob.size) + ")";
-    } catch (error) { text.textContent = typeof error == "string" ? error : "[[This is not an installer of NBT Android Auto / CarPlay, or one this page cannot read.]] (" + error + ")"; }
+        text.textContent = "[[In this file:]] " + updates_package.version.split(/[-+\s]/)[0] + " (" + updates_package.files + " [[files]], " + Files_Size(updates_package.blob.size) + ")";
+    } catch (error) { text.textContent = typeof error == "string" ? error : "[[This is not an installer of NBT AACP by Slaider, or one this page cannot read.]] (" + error + ")"; }
     Updates_Busy(false);
 });
 document.getElementById("updateForm").addEventListener("submit", async (event) => {
@@ -148,7 +148,7 @@ document.getElementById("updateForm").addEventListener("submit", async (event) =
     const slot = document.getElementById("updateSlot").value, running = "[[_slotRunning]]";
     const srm = document.getElementById("updateSrm").checked;
     const ask = slot && slot == running ? "[[This slot is the one that runs now: its version is replaced. If the new one does not start, only the version in the other slot is left. Install into it all the same?]]" : "[[Install this version? The one running now stays until the head unit is restarted.]]";
-    if (!updates_package || !(await Ui_Confirm(ask + "\n\n" + updates_package.version + (srm ? "\n\nSRM" : "")))) return;
+    if (!updates_package || !(await Ui_Confirm(ask + "\n\n" + updates_package.version.split(/[-+\s]/)[0] + (srm ? "\n\nSRM" : "")))) return;
     Updates_Busy(true);
     document.getElementById("updateLog").textContent = "";
     document.getElementById("updateFile").replaceChildren();

@@ -34,3 +34,13 @@ Next: S2 independent verification of Stage 1 -> commit Stage 1 checkpoint -> Sta
 3. usb_build_host.sh: sync --worktree, local, build, status, fetch, clean all exercised. Bug found+fixed: single-quoted log name gave literal build-$1.log (rendering re-verified, not re-run in a build). Entry-point fail-closed tests added: tampered finished BINs (content bytes of 8 members x 2 workflows), missing pem/ca/disable_aacp source, SHA256SUMS mismatch.
 4. SRM: src/srm/aa_service.h = shared boot service (compiled into loader AND guard). It contains pre-existing /var/opt/sys branches (staged sys/, uninstall of OUR srm.cfg/guard); my diff touches none (git diff grep). Our packages never stage sys/. No SRM artifacts in any produced SWIP (clean/update/uninstall/reference variant listed; only hook-named entry is slot/libnbt_aa_hook.so in slot-b). Test asserts it.
 5. No broad docker kill; only my own build container ran (no kills this round).
+
+## STAGE 1 COMMITTED a07891c5: SOFTWARE VERIFIED / VEHICLE VALIDATION PENDING (S2 verified: 96+195+82+68 tests). Next: Stage 2 (S2 owner), S1 regression-verifies.
+
+## Stage 2 (S2 owner) - branding/UI  [implemented in tree, uncommitted]
+- VERSION (2027.01.01) = single release number; scripts/product_info.py (name, contact, release_version, user_version); make_payload.build_version and build_usb_release.make_version use it (technical version format unchanged: <VERSION>-<label>-<commit8>+CLEAN|DIRTY-fp).
+- Web: default.html title/alt/About card (name, tagline, contact, user version, installed package, Licenses link); no repo/commit/compiled; static/logo.svg (+ removed local/logo.png override in build_remote.pack); static/licenses.html; GET /build-info.txt (auth, unlinked) keeps technical provenance; Updates tab shows user versions; "NBT Android Auto / CarPlay" -> product name (html/js/ro json).
+- HMI: About page (52): NBT AACP by Slaider / CarPlay and Android Auto for BMW NBT / Contact: @mrSlaider / Version: <user>; slot lines use userVersion (settings.hpp); new raDataModel 1035 + label 1034; copyright line removed.
+- Tests: installer/test_branding.py (26), src/idrive/test_user_version_host.cpp. test_usb_release.py: TRACKED += 'VERSION' (temp repo needs it).
+- Compile check (vmhost docker, own container, incremental: build_remote.py + qcc aa_entry_plugin.cpp only, build/inc): OK. Full clean build still needed at integration.
+- Open: Route tab uses online OSM tiles + OSRM (functional, allowlisted); Updates log line "Package <technical>" (update.hpp) and installer GUI strings not touched.

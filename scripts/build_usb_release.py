@@ -12,7 +12,7 @@ Output (never overwrites: the version folder must not exist yet):
     <out>/<version>/emergency/disable_aacp.txt   the kill-switch file for the stick's root
     <out>/<version>/SHA256SUMS, RELEASE-MANIFEST.json, VERIFY-REPORT.txt
 
-Steps: (1) git state and the honest version (<commit date>-<label>-<commit8>+CLEAN, or +DIRTY-<fingerprint> with
+Steps: (1) git state and the honest version (<VERSION>-<label>-<commit8>+CLEAN, or +DIRTY-<fingerprint> with
 --allow-dirty: a dirty tree is refused otherwise; +CLEAN never labels uncommitted work); (2) the build folder must come
 from this source tree (every src/ file the build staged is compared with the checkout; every mandatory binary exists);
 (3) installer/make_payload.py into a private folder; (4) the three SWIPs through the installer's own release gate;
@@ -36,6 +36,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'installer'))
+sys.path.insert(0, str(ROOT / 'scripts'))
+from product_info import release_version  # noqa: E402  (VERSION: the one release number)
 import usb_inventory as inv  # noqa: E402
 import verify_usb_package as vp  # noqa: E402
 
@@ -83,7 +85,11 @@ def make_version(state, label, explicit, allow_dirty):
     if state['dirty'] and not allow_dirty:
         raise ReleaseError('the working tree has %d uncommitted change(s): commit them (a release is built from a '
                            'clean HEAD) or pass --allow-dirty for a test build labelled +DIRTY' % state['dirty_files'])
-    honest = '%s-%s-%s+%s' % (state['date'], label, state['short'],
+    try:
+        release = release_version()       # VERSION of this checkout (product_info.ROOT)
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        raise ReleaseError('VERSION (the release number, YYYY.MM.DD[.N]) is missing or invalid: %s' % exc)
+    honest = '%s-%s-%s+%s' % (release, label, state['short'],
                               'DIRTY-' + state['fingerprint'] if state['dirty'] else 'CLEAN')
     if explicit and explicit != honest:
         raise ReleaseError('--version %s is not what the tree says (%s): a version is never labelled CLEAN for '

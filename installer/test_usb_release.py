@@ -954,7 +954,7 @@ class TestReleaseEntryPoint(unittest.TestCase):
     scripts and src (and the owner-local files from local/): stand-in binaries as the build output, everything else
     real (make_payload.py, the installer's gate, the independent verifier, the boot service smoke run)."""
 
-    TRACKED = ('installer', 'scripts', 'src', '.gitattributes')
+    TRACKED = ('installer', 'scripts', 'src', '.gitattributes', 'VERSION')
 
     @classmethod
     def setUpClass(cls):
@@ -1251,6 +1251,21 @@ class TestReleaseEntryPoint(unittest.TestCase):
                 r = self.run_release(repo, build)
                 self.assertNotEqual(r.returncode, 0, r.stdout)
                 self.assertEqual(list(self.outdir(repo).iterdir()) if self.outdir(repo).exists() else [], [])
+
+
+    def test_missing_or_invalid_version_file_is_a_graceful_release_failure(self):
+        for label, content in (('missing', None), ('invalid', 'next week\n'), ('empty', '')):
+            with self.subTest(version_file=label):
+                repo, build = self.repo()
+                v = repo / 'VERSION'
+                if content is None:
+                    v.unlink()
+                else:
+                    v.write_text(content)
+                r = self.run_release(repo, build, '--allow-dirty')
+                self.assert_failed_clean(r, 'VERSION', repo)
+                self.assertIn('RELEASE FAILED', r.stderr)
+                self.assertNotIn('Traceback', r.stderr)
 
 
 if __name__ == '__main__':

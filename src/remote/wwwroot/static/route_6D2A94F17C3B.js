@@ -32,6 +32,7 @@ function Route_Map() {
         route_map = L.map("routeMap", { zoomControl: true });
         L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
             maxZoom: 19,
+            errorTileUrl: "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==",   // offline: blank tiles, no broken image
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         }).addTo(route_map);
         route_map.setView([45.94, 24.97], 7);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NBT Android Auto installer.
+"""NBT AACP by Slaider installer.
 
 Installs the Android Auto package (service + iDrive's "CarPlay / Android Auto" page, opened by holding BACK) on a
 BMW NBT head unit either over SSH or by writing a generated USB SWIP update file (for a slot A/B, optionally with
@@ -57,7 +57,13 @@ try:
 except ImportError:  # shown nicely by the GUI / CLI below
     paramiko = None
 
-APP_NAME = 'NBT Android Auto Installer'
+APP_NAME = 'NBT AACP by Slaider'
+
+
+def shown_version(version):
+    """What the installer's screen and log tell the user: the release (2027.01.01) of the technical version, which is written
+    to slot/version unchanged (display only; scripts/product_info.py user_version())."""
+    return re.split(r'[-+\s]', str(version), maxsplit=1)[0] or '-'
 DEFAULT_HOST = '169.254.199.99'
 RT_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
@@ -935,7 +941,7 @@ def write_usb_update(target, manifest, slot=None, srm=False, action='install', l
     else:
         detail = 'slot %s, %s' % (slot.upper(), 'with SRM' if srm else 'without SRM')
     log('update file: %s (%d bytes, SHA-256 %s, version %s, %s)'
-        % (name, len(data), digest[:16], manifest.get('version', '?') if manifest else '-', detail))
+        % (name, len(data), digest[:16], shown_version(manifest.get('version', '?')) if manifest else '-', detail))
     tmp = Path(root) / (name + '.tmp')
     try:
         with open(tmp, 'wb') as f:
@@ -1074,7 +1080,7 @@ def install(nbt, log, root='', force=False, slot=None, srm=False):
         raise InstallError(tr('old_payload'))
     if srm and not any(e['target'] in SRM_FILES for e in manifest['files']):
         raise InstallError(tr('srm_none'))
-    log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
+    log('Package %s, %d files' % (shown_version(manifest.get('version', '?')), len(manifest['files'])))
     preflight(nbt, log, root)
     if srm and nbt.run("test -d '%s'" % (root + SRM_DIR), check=False)[0] != 0:
         raise InstallError('SRM directory %s not found on the head unit.' % (root + SRM_DIR))
@@ -1775,7 +1781,7 @@ def run_gui(args):
     refresh_usb_drives()
     try:
         manifest = json.loads((payload_dir() / 'manifest.json').read_text(encoding='utf-8'))
-        log('Package: %s (%d files)' % (manifest.get('version', '?'), len(manifest['files'])))
+        log('Package: %s (%d files)' % (shown_version(manifest.get('version', '?')), len(manifest['files'])))
     except Exception as exc:
         log('%s: payload: %s' % (tr('error'), exc))
     if paramiko is None:

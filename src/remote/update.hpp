@@ -246,13 +246,20 @@ inline Str writeBootstrap(const Package& p, const Str& root, bool srm, Log* log)
     return "";
 }
 
+// What a user is told: the release (2027.01.01) of a technical version (2027.01.01-FINAL-4e9d636a+DIRTY-5a7429cb), up to the
+// first '-', '+' or blank. The whole text is written to slot/version only (the installer tells builds apart by it).
+inline Str userVersion(const Str& technical) {
+    const size_t n = technical.find_first_of("-+ \t");
+    return n == Str::npos ? technical : technical.substr(0, n);
+}
+
 // Stage the package under NbtAndroidAutoUpdate and write the request last. The boot service (guard or loader)
 // applies it on the next start; wanted 0 means the slot not in use (resolved there).
 inline Str install(const Package& p, const Str& root, const Str& info, char wanted, bool srm, Log* log, char* slot) {
     (void)info;
     *slot = wanted;
     char b[300];
-    snprintf(b, sizeof(b), "Package %s, %lu files", p.version.c_str(), (unsigned long)p.files.size());
+    snprintf(b, sizeof(b), "Package %s, %lu files", userVersion(p.version).c_str(), (unsigned long)p.files.size());
     log->line(b);
     if (wanted) snprintf(b, sizeof(b), "Staging for slot %c", wanted - 'a' + 'A');
     else snprintf(b, sizeof(b), "Staging for the slot not in use (resolved before install)");

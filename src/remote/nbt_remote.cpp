@@ -81,6 +81,9 @@
 const char* const kFeatures[] = { "idrive_4C1B7E52A9D3", "stats_8A2F51C07E64", "terminal_B37D90E4126F", "files_05E9C8A1D73B", "menu_7C2E90B5D416", "route_6D2A94F17C3B", "cluster_9E3B6A51C2D8", 0 };
 #define WEBUI "webui_EEA35724E237"
 #define RT_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
+#define PRODUCT_NAME "NBT AACP by Slaider"
+#define PRODUCT_TAGLINE "CarPlay and Android Auto for BMW NBT"
+#define PRODUCT_CONTACT "@mrSlaider"
 #define APP_NAME "iDrive"
 #define VENDOR_NAME "BMW"
 
@@ -1306,7 +1309,7 @@ void* updateThread(void* wanted) {
         const char* const root = getenv("NBT_UPDATE_ROOT");   // the tests
         err = update::install(*p, root ? root : "", root ? Str(root) + SLOT_INFO : Str(SLOT_INFO), wantedSlot, srm, &log, &slot);
     }
-    const Str version = p->version;
+    const Str version = update::userVersion(p->version);   // shown; the whole text is in slot/version only
     delete p;
     say("update: %s", err.empty() ? "installed, from the next start of the head unit on" : err.c_str());
     pthread_mutex_lock(&g_updateMx);
@@ -1540,7 +1543,7 @@ bool uploadBegins(Conn* c) {      // false: something else
     u->to = u->update ? Str(UPDATE_FILE) : f["path"];
     if (u->refused) { if (size > update::kMaxPacked) u->left = 0; }
     else if (u->update && updateRuns()) u->error = "An update is being installed already.";
-    else if (u->update && size > update::kMaxPacked) u->error = "This is not an installer of NBT Android Auto / CarPlay.";
+    else if (u->update && size > update::kMaxPacked) u->error = "This is not an installer of NBT AACP by Slaider.";
     else u->error = uploadOpen(u, size);
     if (web::lower(r.header("expect")).find("100-continue") != Str::npos) c->out += "HTTP/1.1 100 Continue\r\n\r\n";
     return true;
@@ -1549,11 +1552,32 @@ bool uploadBegins(Conn* c) {      // false: something else
 // ---- pages -----------------------------------------------------------------------------------------------------------
 void addTexts(Map* t) { t->insert(g_texts.begin(), g_texts.end()); }
 void addKeys(Map* t) { for (const ccs::Name* n = ccs::names(); n->token; ++n) (*t)[n->token] = num(n->key); }
-Str packageVersion() {   // the installed NBT Android Auto / CarPlay
-    Str slot, v;
+// the release a user knows (2027.01.01): the slot's version file up to the first '-', '+' or blank, as scripts/product_info.py
+// user_version(); the whole text (commit, +CLEAN / +DIRTY) is for build-info only
+Str userVersion(const Str& technical) { return update::userVersion(web::trim(technical)); }
+Str slotVersionText(char slot) {
+    Str v;
+    return readFile(Str(RT_DIR "/slot-") + slot + "/version", &v) && !web::trim(v).empty() ? web::trim(v).substr(0, 120) : Str("-");
+}
+Str packageVersion() {   // the installed NBT AACP by Slaider
+    Str slot;
     if (!readFile(RT_DIR "/slot", &slot)) return "-";
-    slot = "slot-" + web::trim(slot).substr(0, 1);
-    return readFile(Str(RT_DIR "/") + slot + "/version", &v) ? web::trim(v).substr(0, 80) + " (" + slot + ")" : Str("-");
+    const char x = web::trim(slot).empty() ? 'b' : web::trim(slot)[0];
+    const Str v = userVersion(slotVersionText(x));
+    return v == "-" ? v : v + " (slot-" + x + ")";
+}
+Str runningUserVersion() {
+    const char r = update::runningSlot(SLOT_INFO);
+    const Str v = userVersion(slotVersionText(r ? r : 'b'));
+    return v.empty() ? Str("-") : v;
+}
+// diagnostics for support, behind the same login as every page and linked from no page: GET /build-info.txt
+Str buildInfo() {
+    Str s = "product: " PRODUCT_NAME "\n";
+    s += "web server commit: " NBT_COMMIT "\nweb server commit date: " NBT_COMMIT_DATE "\nweb server compiled: " NBT_COMPILED_ON "\n";
+    for (char x = 'a'; x <= 'b'; ++x) s += Str("slot ") + x + " version: " + slotVersionText(x) + "\n";
+    s += "running slot: " + Str(1, update::runningSlot(SLOT_INFO) ? update::runningSlot(SLOT_INFO) : '-') + "\n";
+    return s;
 }
 Str uptime() {
     const char* const english = "Uptime: %02d day(s), %02d hour(s), %02d minute(s), %02d second(s).";
@@ -1572,19 +1596,17 @@ Str pageHtml() {
     addFile(www + "default.html", &html);
     for (const char* const* f = kFeatures; *f; ++f) { addFile(www + "default_navs_" + *f + ".html", &navs); addFile(www + "default_tabs_" + *f + ".html", &tabs); }
     Map t;
-    t["_proj_name"] = "nbt_remote";
-    t["_proj_repo"] = "https://github.com/valinet/nbt-aacp";
-    t["_proj_commit"] = NBT_COMMIT;
-    t["_proj_commit_dt"] = NBT_COMMIT_DATE;
-    t["_proj_compiledOn"] = NBT_COMPILED_ON;
+    t["_productName"] = PRODUCT_NAME;
+    t["_productTagline"] = PRODUCT_TAGLINE;
+    t["_contact"] = PRODUCT_CONTACT;
+    t["_userVersion"] = runningUserVersion();
     t["_systemUptime"] = uptime();
     t["_appName"] = APP_NAME;
     t["_vendorName"] = VENDOR_NAME;
     t["_packageVersion"] = packageVersion();
     const char running = update::runningSlot(SLOT_INFO);
     for (char x = 'a'; x <= 'b'; ++x) {
-        Str v;
-        t[Str("_slot") + x] = web::escape((readFile(Str(RT_DIR "/slot-") + x + "/version", &v) && !web::trim(v).empty() ? web::trim(v).substr(0, 80) : Str("-")) + (running == x ? " - " + tr("running now") : Str()));
+        t[Str("_slot") + x] = web::escape(userVersion(slotVersionText(x)) + (running == x ? " - " + tr("running now") : Str()));
     }
     t["_streamAddress"] = g_conf.stream;
     t["_additionalStylesheets"] = "<link rel=\"stylesheet\" href=\"/static/joystick.css\" />\n    <link rel=\"stylesheet\" href=\"/static/xterm.css\" />\n    <link rel=\"stylesheet\" href=\"/static/leaflet/leaflet.css\" />";
@@ -1723,6 +1745,7 @@ void request(Conn* c, const web::Request& r) {
                 "Cache-Control: no-store\r\nSet-Cookie: nbt_sid=" + sessionToken() + "; Path=/; HttpOnly; SameSite=Lax\r\n");
     else if (r.path == "/static/default.js")
         respond(c, 200, "OK", "text/javascript; charset=utf-8", pageScript(), "Cache-Control: no-store\r\n");
+    else if (r.path == "/build-info.txt") respond(c, 200, "OK", "text/plain; charset=utf-8", buildInfo(), "Cache-Control: no-store\r\n");
     else if (r.path == "/menu") respond(c, 200, "OK", "application/json", menu::json(slotInUse()), "Cache-Control: no-store\r\n");
     else if (r.path == "/menu.xml") {        // what iDrive itself reads
         Str xml;
