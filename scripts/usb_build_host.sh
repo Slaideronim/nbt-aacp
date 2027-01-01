@@ -56,7 +56,7 @@ build)
     # a small runner on the host (no nested quoting through ssh); the log is the only output
     "${SSH[@]}" "mkdir -p '$LOGS' && cat > '$LOGS/run_build.sh' && chmod +x '$LOGS/run_build.sh'" <<EOS
 #!/bin/bash
-sudo -n docker run --rm --platform linux/amd64 \\
+sudo -n docker run --rm --label project=nbt-aacp --name nbt-build-\$1 --platform linux/amd64 \\
   -v '$DIR':/build -v '$QNX/opt/qnx650':/sdk/qnx -v '$QNX/etc/qnx':/etc/qnx \\
   -e NBT_QNX650=/sdk/qnx -e QNX_CONFIGURATION=/etc/qnx -e QNX_HOST=/sdk/qnx/host/linux/x86 \\
   -e QNX_TARGET=/sdk/qnx/target/qnx6 -e SOURCE_DATE_EPOCH=$epoch \\
