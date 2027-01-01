@@ -15,6 +15,15 @@ BMW X5 F15 xDrive40d 2014, HU_NBT Classic ID4, QNX 6.5 x86.
 - Docker-in-Docker is prohibited.
 - No host package installations.
 
+## Docker safety (permanent)
+
+- Forbidden: `docker kill` / `docker rm -f` on more than one explicit ID, `docker system prune`, `docker container prune`,
+  `docker image prune`, `docker volume prune`, any global cleanup, removing images or volumes that this task did not create.
+- Never touch the containers `common_nginx`, `vaultwarden`, `devbox` (or any container not started by this task).
+- Start project containers only with `--label project=nbt-aacp --name nbt-<purpose>-<id>` and record the name/ID in
+  `.autonomous/STAGE1_PROGRESS.md`; stop/remove them only by that explicit name or ID after checking the label
+  (`docker inspect -f '{{.Config.Labels.project}}' <id>` must print `nbt-aacp`). Prefer `docker run --rm`.
+
 ## Build infrastructure
 
 | Component | Detail |
