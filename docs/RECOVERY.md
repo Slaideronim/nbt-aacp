@@ -18,14 +18,23 @@ While the plugin is disabled nothing of ours runs, so there is **no SSH** (dropb
 
 Remove the USB stick (or the file) and restart iDrive to re-enable the plugin.
 
+Order at start (this branch's loader): the stick is looked at BEFORE a pending install/uninstall request. With the stick in, the request and the
+staged files are left untouched and applied at the first start without the stick. (The historical loader, 13261 bytes, applied the
+request first and only then looked for the stick.) The file `NbtAndroidAutoRT/disabled` does not stop a pending request: an install removes it.
+Disabling is not a rollback: no file of any slot changes.
+
 ## Uninstall (the uninstall package)
 
 The release entry point writes `uninstall/UPD12345.BIN` (it must be named `UPD12345.BIN` on the stick). Copy it to a
 FAT32-formatted USB stick and insert it into the NBT's USB port, then **Settings > Software update**. The head unit
 writes an `uninstall` request to the staging area, and the boot service (in the loader) removes the plugin, shared
-files and both slots at the following start. It needs a loader that has the boot service.
+files and slot B at the following start. It needs a loader that has the boot service.
 
-After an uninstall the head unit reverts to its stock iDrive behaviour. A `srm.cfg` that is not ours stays.
+This is NOT a restoration of the original (v174) installation. With this branch's loader the service removes the plugin folder (the
+loader and manifest) and everything in `NbtAndroidAutoRT` except `slot-a`, and never touches slot A or `/var/opt/sys` (a `srm.cfg` or guard
+that is there stays). With the historical loader (13261 bytes) the car's own service deletes the whole `NbtAndroidAutoRT` folder
+INCLUDING slot A: do not use the uninstall package on such a car. Without the loader in `Plugins/NbtAndroidAuto` nothing of ours runs,
+so slot A (kept on disk) is not started either; reinstalling a loader is a separate step.
 
 ## Slot A recovery
 
@@ -42,7 +51,7 @@ If Slot B is defective after an update:
    already installed complete and activated), but take the stick out anyway.
 3. If neither works, use the uninstall package.
 
-If both slots are defective, use the uninstall package to remove everything.
+If both slots are defective, the uninstall package removes our files (see above: not a restoration, slot A stays on disk).
 
 ## Notes
 

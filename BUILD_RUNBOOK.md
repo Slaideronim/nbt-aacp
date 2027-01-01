@@ -108,6 +108,25 @@ python3 installer/test_assemble_release.py     # the release assembler
 python3 installer/test_branding.py             # branding and the version display rule
 ```
 
+## Which guarantee applies in which configuration (Stage 1 P0)
+
+The boot service is compiled into the loader that is already on the car, so a package adds the guarantees below only by carrying this
+build's loader. Status: SOFTWARE VERIFIED / VEHICLE VALIDATION PENDING.
+
+| Configuration | Guarantees |
+|---|---|
+| `clean-install`, stock NBT, this build's loader | `release.inv` gate (38 files: present, non-empty, size + SHA-256, executable, one release, no stray ELF), slot A / selected / running slot never replaced, no `/var/opt/sys` write, `disable_aacp.txt` before a pending request, `uninstall` keeps slot A |
+| `update`, car runs this build's loader | the same |
+| `update`, car runs the historical loader (13261 B, cksum 3286902679, manifest 1050 / 2347461876) | NONE of them (that loader checks at most the main library, ignores `release.inv`, applies the request before the stick, and its uninstall deletes the whole `NbtAndroidAutoRT` including slot A). Left: the byte-exact gate at build time, `boot.sh` slot check, unproven/proven mark, read-only verification after the install. Not labelled safe |
+| `uninstall` | this build's loader: removes our files except `slot-a`, not a restoration of v174, `/var/opt/sys` untouched; historical loader: also deletes slot A |
+
+`build_usb_release.py` writes this as `README-CONFIGURATIONS.txt`, `RELEASE-MANIFEST.json` (`configurations`, `status`) and the first line of
+`VERIFY-REPORT.txt`; the installer prints a NOTE for the update and uninstall workflows. Details (Russian): `docs/USB_INSTALLER_FROM_SCRATCH_RU.md` section 26.
+The slot folder carries `release.inv` (39 entries in the tar: 38 slot files + inventory); `make_payload.py` and `staged_entries()` both build it with
+`usb_inventory.build_inventory()`. Host test of the service (includes SHA-256 vectors, 38 files x 5 kinds of damage, protection rules):
+`gcc -O2 -Wall -Wextra -fsanitize=address,undefined src/srm/test_aa_service_host.c -o /tmp/tsvc && /tmp/tsvc`; reproduce the January service's
+16-of-38 acceptance with `-DOLD_HEADER='"<old aa_service.h>"'` (see the test header).
+
 ## USB workflows (summary)
 
 | | `clean-install` | `update` | `uninstall` |
@@ -115,7 +134,7 @@ python3 installer/test_branding.py             # branding and the version displa
 | for | stock NBT without AACP | existing installation with a loader that has the boot service | remove everything |
 | loader + manifest | written and staged | not carried (the car's stay) | - |
 | request | `install b` | `install b` | `uninstall` |
-| slot A, SRM, `/var/opt/sys` | never touched | never touched | only our folders |
+| slot A, SRM, `/var/opt/sys` | never touched | never touched | our folders; slot A and `/var/opt/sys` untouched only with this build's loader |
 
 Manual CLI equivalents (the entry point does these plus all checks; do not use them for a release):
 `python3 installer/nbt_aa_installer.py --cli install --method usb --usb-workflow clean|update --drive <dir>`;

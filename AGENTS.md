@@ -102,6 +102,11 @@ Confirmed from the repository (`docs/USB_INSTALLER_FROM_SCRATCH_RU.md` section 2
   guards left on such a car are `boot.sh` (7 files) and the proof thread.
 - `releases/2026.12.31` was an SRM package (guard + `srm.cfg` under `/opt/sys`): not a valid release (P0).
 
+Stage 1 additions (host-tested only, VEHICLE VALIDATION PENDING): the service now refuses a staged slot without a matching `release.inv`
+(the January service accepted 16 of 38 single-file-missing variants: every file outside its 22-name list), never replaces slot A, the
+selected or the running slot, and never writes `/var/opt/sys`. These guarantees exist only on a car whose loader is this build's; a car
+with the historical 13261-byte loader has none of them (see `docs/USB_INSTALLER_FROM_SCRATCH_RU.md` section 26, `docs/STAGE1_RC4_COMPARISON.md`).
+
 Not established (hypotheses, vehicle logs needed): why exactly `nbt_remote`, `nbt_knob`, `nbt_cluster`, `nbt_hwvideo`,
 `decode_runner` (five consecutive entries of the tar) were absent from RC4's slot B; what makes a reboot loop while a
 USB stick is in (candidates: the extractor re-running with the stick left in, the runtime handling of the stick);
@@ -225,6 +230,10 @@ The **loader** (`src/idrive/aa_loader.c`) checks `/fs/usb0/disable_aacp.txt` and
 at plugin load time. When found, it loads nothing — boot.sh never starts, no AACP services run,
 all OEM functions continue. Remove the stick and reboot to re-enable.
 
+Order at start (this branch's loader): the stick is checked before a pending install/uninstall request, which then stays pending. The historical
+loader applied the request first. Emergency disable is not a rollback; uninstall is not a restoration of v174 (this branch's service keeps
+`slot-a` and `/var/opt/sys`; the historical loader's uninstall deletes slot A too).
+
 SSH access is **not available** while AACP is disabled (dropbear is started by boot.sh).
 To disable without a USB stick: `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/disabled` via SSH
 while AACP is still running.
@@ -234,4 +243,5 @@ while AACP is still running.
 - A newly installed slot starts as `unproven`. If the plugin crashes within 2 minutes, the next
   boot tries the other slot. This is a crash guard, not an automatic rollback: a slot that runs
   for 2 minutes without crashing is marked proven and stays selected.
-- OEM slot A (v174) is never modified by this branch; only slot B is written.
+- OEM slot A (v174) is never modified by this branch; only slot B is written. The boot service (this branch's loader) also refuses to replace the
+  selected or the running slot: to update slot B, first choose slot A (About page). Historical-loader cars have no such protection.
