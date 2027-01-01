@@ -65,7 +65,8 @@ FILES_TSV='700	native_service
 755	libnbt_a2i_shim.so
 755	libnbt_aa_hook.so
 600	remote.conf
-644	version'
+644	version
+644	release.inv'
 
 # --- Write QNX helper (sourced by mock SSH for command overrides) ---
 # --- The mock ssh and the simulated QNX commands live in installer/wifi_testkit/ (shared with test_wifi_package.py) ---
@@ -130,6 +131,8 @@ setup_state() {
   echo 0 > "$sd/fail_after"
   echo 0 > "$sd/call_count"
   echo "" > "$sd/fail_on_pattern"
+  # a healthy car: native_service is a running process (tests that need pidin missing or other output override this)
+  printf '     pid tid name\n       1   1 procnto\n   4100   1 /var/opt/hmi/data/rw/NbtAndroidAutoRT/slot-b/native_service\n' > "$sd/pidin_output"
   echo "$sd"
 }
 
@@ -312,7 +315,7 @@ reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
 rc=0; out=$(run_verify 2>&1) || rc=$?
 check "$((rc==0))" "verify.sh succeeds when proven"
 check "$(echo "$out" | grep -c 'SLOT B PROVEN: yes')" "reports proven"
-check "$(echo "$out" | grep -c 'Verified: 38/38')" "38/38 verified"
+check "$(echo "$out" | grep -c 'Verified: 39/39')" "39/39 verified"
 
 echo "Test 27: verify.sh not proven exits 2"
 reset; setup_verify_ready
@@ -331,7 +334,7 @@ reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
 command printf 'running=b\nselected=b' > "$QR$IP"
 rc=0; out=$(run_verify 2>&1) || rc=$?
 check "$((rc==0))" "handles slot-info without trailing newline"
-check "$(echo "$out" | grep -c 'Verified: 38/38')" "38/38 despite no trailing newline"
+check "$(echo "$out" | grep -c 'Verified: 39/39')" "39/39 despite no trailing newline"
 
 echo "Test 30: verify.sh changed loader"
 reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
@@ -340,18 +343,18 @@ rc=0; out=$(run_verify 2>&1) || rc=$?
 check "$((rc!=0))" "fails when loader changed"
 check "$(echo "$out" | grep -ci 'loader\|mismatch')" "reports loader mismatch"
 
-echo "Test 31: verify.sh 37-entry FILES.tsv"
+echo "Test 31: verify.sh 38-entry FILES.tsv"
 reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
-head -37 <<< "$FILES_TSV" > "$PKG/FILES.tsv"
+head -38 <<< "$FILES_TSV" > "$PKG/FILES.tsv"
 (cd "$PKG" && find slot/ -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 rc=0; out=$(run_verify 2>&1) || rc=$?
-check "$((rc!=0))" "fails with 37 entries"
-check "$(echo "$out" | grep -ci '37\|expected 38')" "reports wrong count"
+check "$((rc!=0))" "fails with 38 entries (release.inv dropped)"
+check "$(echo "$out" | grep -ci '38\|expected 39')" "reports wrong count"
 
 echo "Test 32: verify.sh duplicate entries (38 lines, 37 unique)"
 reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
 # Replace last line (version) with a duplicate of native_service: 38 lines, 37 unique
-head -37 <<< "$FILES_TSV" > "$PKG/FILES.tsv"
+head -38 <<< "$FILES_TSV" > "$PKG/FILES.tsv"
 echo "700	native_service" >> "$PKG/FILES.tsv"
 (cd "$PKG" && find slot/ -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 rc=0; out=$(run_verify 2>&1) || rc=$?
@@ -576,6 +579,67 @@ for f in common.sh FILES.tsv MANDATORY.txt verify/plugin/COMPATIBLE.tsv; do
   rc=0; out=$(run_script check.sh 2>&1) || rc=$?
   check "$((rc!=0))" "tampered $f stops check.sh"
 done
+
+echo "Regression R5: verify.sh fails when pidin is unavailable (native_service not verified)"
+reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
+sd=$(setup_state); rm -f "$sd/pidin_output"
+rc=0; out=$(PATH="$TR/bin:$ORIG_PATH" MOCK_STATE_DIR="$sd" NBT_SSH_USER=admin \
+  bash -c 'cd "$1" && bash verify.sh' _ "$PKG" 2>&1) || rc=$?
+check "$((rc!=0))" "fails without pidin"
+check "$(echo "$out" | grep -c 'NOT VERIFIED')" "says native_service was not verified"
+check "$([[ $(echo "$out" | grep -c 'SLOT B PROVEN: yes') == 0 ]] && echo 1 || echo 0)" "no proven claim"
+
+echo "Regression R6: native_service only as an argument of another process does not count"
+i=0
+for row in '   77   1 grep native_service' '   77   1 vi native_service.log' '   77   1 /bin/sh -c native_service' \
+           '   77   1 /usr/bin/not_native_service' '   77   1 /tmp/native_service.bak' '   77   1 cat /x/native_service' '   77 native_service_old'; do
+  ((++i)); reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
+  sd=$(setup_state)
+  printf '     pid tid name\n       1   1 procnto\n%s\n' "$row" > "$sd/pidin_output"
+  rc=0; out=$(PATH="$TR/bin:$ORIG_PATH" MOCK_STATE_DIR="$sd" NBT_SSH_USER=admin \
+    bash -c 'cd "$1" && bash verify.sh' _ "$PKG" 2>&1) || rc=$?
+  check "$((rc!=0))" "case $i ($(echo $row)) fails"
+  check "$(echo "$out" | grep -c 'native_service: NOT FOUND')" "case $i reports NOT FOUND"
+done
+echo "Regression R6b: positive identification by basename works (pid-only, pid-tid, path)"
+for row in '   77 native_service' '   77   1 native_service' '   77   1 /a/b/native_service --flag x' '   77 /a/b/native_service'; do
+  reset; setup_verify_ready; touch "$QR$PP/slot-b/proven"
+  sd=$(setup_state)
+  printf '     pid tid name\n%s\n' "$row" > "$sd/pidin_output"
+  rc=0; out=$(PATH="$TR/bin:$ORIG_PATH" MOCK_STATE_DIR="$sd" NBT_SSH_USER=admin \
+    bash -c 'cd "$1" && bash verify.sh' _ "$PKG" 2>&1) || rc=$?
+  check "$((rc==0))" "accepted: $(echo $row)"
+done
+
+echo "Regression R7: install.sh runs status.sh before any reboot advice"
+reset
+out=$(run_install 2>&1) || true
+check "$(echo "$out" | grep -c 'pending-update: VALID')" "status.sh output shown, pending VALID"
+check "$(echo "$out" | grep -c 'Next steps')" "reboot advice printed after a passing status.sh"
+reset; MOCK_FAIL_PATTERN='ERROR_SLOT_INFO'
+rc=0; out=$(run_install 2>&1) || rc=$?
+check "$((rc!=0))" "status.sh failure makes install.sh fail"
+check "$([[ $(echo "$out" | grep -c 'Next steps\|QUEUED OK\|ONE normal reboot') == 0 ]] && echo 1 || echo 0)" "no reboot advice when verification failed"
+check "$(echo "$out" | grep -ci 'NOT verified\|Do not reboot')" "tells the user not to reboot"
+reset; MOCK_FAIL_PATTERN='NO_REQUEST_CKSUM'
+rc=0; out=$(run_install 2>&1) || rc=$?
+check "$((rc!=0))" "install.sh fails when status cannot read the queued request"
+check "$([[ $(echo "$out" | grep -c 'Next steps\|ONE normal reboot') == 0 ]] && echo 1 || echo 0)" "no reboot advice (skipped verification)"
+
+echo "Regression R8: release.inv is transferred LAST; a package without it is refused; an interrupted copy has no release.inv"
+reset
+out=$(run_install 2>&1) || true
+last=$(echo "$out" | grep -E '^  [0-9]+/39 ' | tail -1)
+check "$(echo "$last" | grep -c 'release.inv')" "release.inv is the last file transferred"
+reset; grep -v 'release.inv' "$PKG/FILES.tsv" > "$PKG/F2"; mv "$PKG/F2" "$PKG/FILES.tsv"; rm "$PKG/slot/release.inv"
+(cd "$PKG" && find slot/ verify/ -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+rc=0; out=$(run_install 2>&1) || rc=$?
+check "$((rc!=0))" "package without release.inv refused"
+reset; MOCK_FAIL_PATTERN='slot/release.inv'
+rc=0; out=$(run_install 2>&1) || rc=$?
+check "$((rc!=0))" "failure while copying release.inv fails the install"
+check "$([[ $(ls "$QR$UP" 2>/dev/null | wc -l) == 0 ]] && echo 1 || echo 0)" "nothing published (no request)"
+check "$([[ $(ls "$QR$UP".wifi-*/slot/release.inv 2>/dev/null | wc -l) == 0 ]] && echo 1 || echo 0)" "no release.inv on the car in the interrupted staging"
 
 echo ""
 echo "==============================="

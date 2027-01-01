@@ -154,7 +154,7 @@ while IFS=$'\t' read -r mode name; do
   fi
 done < FILES.tsv
 
-echo "Verified: $verified/38"
+echo "Verified: $verified/$NFILES"
 if (( mismatched > 0 )); then
   echo "Mismatched: $mismatched"
 fi
@@ -187,21 +187,31 @@ echo ''
 echo '=== Essential Processes ==='
 proc_section=$(field 10)
 native_running=1
-if [[ $proc_section == pidin-unavailable ]]; then
-  echo "  (pidin not available, process check skipped)"
+# Positive identification: the command (first non-numeric field after pid [tid]) of a row must have the basename
+# <name>. A name that is only an argument of another process (grep native_service, vi native_service.log) never counts.
+proc_is() {
+  echo "$proc_section" | awk -v want="$1" '
+    { i = 1; while (i <= NF && $i ~ /^[0-9]+$/ && i < 3) i++
+      if (i > NF) next
+      cmd = $i; n = split(cmd, parts, "/"); if (parts[n] == want) { found = 1 } }
+    END { exit found ? 0 : 1 }'
+}
+if [[ -z $proc_section || $proc_section == pidin-unavailable* ]]; then
+  echo "  pidin not available: native_service NOT VERIFIED (treated as not running)"
+  native_running=0
 else
-  if echo "$proc_section" | grep -q native_service; then
+  if proc_is native_service; then
     echo "  native_service: running"
   else
     echo "  native_service: NOT FOUND"
     native_running=0
   fi
-  if echo "$proc_section" | grep -q boot.sh; then
+  if proc_is boot.sh; then
     echo "  boot.sh: running"
   else
     echo "  boot.sh: not running (normal after startup completes)"
   fi
-  if echo "$proc_section" | grep -q dropbear; then
+  if proc_is dropbear; then
     echo "  dropbear: running"
   else
     echo "  dropbear: not running (optional depending on SSH settings)"
@@ -215,13 +225,13 @@ if (( ok == 0 )); then
   exit 1
 fi
 
-if (( verified != 38 )); then
-  echo "STOP: only $verified/38 files verified."
+if (( verified != NFILES )); then
+  echo "STOP: only $verified/$NFILES files verified."
   exit 1
 fi
 
 echo "SLOT B RUNNING: yes"
-echo "$verified/38 VERIFIED"
+echo "$verified/$NFILES VERIFIED"
 
 if (( native_running == 0 )); then
   echo 'STOP: native_service not running after boot.'

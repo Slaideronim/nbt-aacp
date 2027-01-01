@@ -52,7 +52,14 @@ sha256sum -c SHA256SUMS --quiet || die 'Local package integrity check failed'
 pkg_check
 
 mapfile -t FILES < FILES.tsv
-(( ${#FILES[@]} == 38 )) || die "Expected 38 slot files, got ${#FILES[@]}"
+(( ${#FILES[@]} == NFILES )) || die "Expected $NFILES slot files, got ${#FILES[@]}"
+# release.inv goes LAST: a copy that is interrupted earlier never has an inventory, so the boot service never accepts it
+INV_ROW=''; OTHER=()
+for row in "${FILES[@]}"; do
+  if [[ ${row#*$'\t'} == release.inv ]]; then INV_ROW=$row; else OTHER+=("$row"); fi
+done
+[[ -n $INV_ROW ]] || die 'release.inv is not in FILES.tsv'
+FILES=("${OTHER[@]}" "$INV_ROW")
 
 TMP=$(mktemp -d "${TMPDIR:-$HOME}/nbt.XXXXXX")
 
@@ -122,7 +129,7 @@ free=$(get "df -kP '$ROOT'" | awk 'NR==2 {print $4}')
 [[ $free =~ ^[0-9]+$ ]] && (( free >= 65536 )) || die 'Less than 64 MiB free on target filesystem'
 echo "Free space: ${free} KiB. Slot A (${A_VERSION}), loader, manifest and Wi-Fi files verified."
 
-echo '[2/5] Transfer 38 files over Wi-Fi'
+echo "[2/5] Transfer $NFILES files (release.inv last) over Wi-Fi"
 get "umask 077; mkdir '$STAGE' && mkdir '$STAGE/slot' && chmod 755 '$STAGE/slot'" \
   || die 'Cannot create staging directory'
 
@@ -133,7 +140,7 @@ for row in "${FILES[@]}"; do
     || die "Invalid filename or mode in FILES.tsv: $mode $name"
   [[ -s slot/$name ]] || die "Empty or missing local file: slot/$name"
   ((++i))
-  echo "  $i/38 $name"
+  echo "  $i/$NFILES $name"
   remote "umask 077; cat > '$STAGE/slot/$name.tmp' && chmod '$mode' '$STAGE/slot/$name.tmp' && mv '$STAGE/slot/$name.tmp' '$STAGE/slot/$name'" \
     < "slot/$name" || die "Transfer failed: $name"
   same "$STAGE/slot/$name" "slot/$name" || die "Read-back mismatch: $name"
@@ -151,7 +158,7 @@ done
 
 check_a
 shared_check
-echo 'PASS: 38/38 byte-identical. Slot A running, shared loader unchanged.'
+echo 'PASS: $NFILES/$NFILES byte-identical. Slot A running, shared loader unchanged.'
 
 echo '[4/5] Confirm activation'
 echo ''
@@ -209,13 +216,25 @@ ver=$(get "cat '$U/slot/version'" | tr -d '\r')
 [[ $ver == "$B_VERSION" ]] || die "Queued version mismatch: got '$ver', expected '$B_VERSION'"
 
 slot_count=$(get "ls -1 '$U/slot'" | wc -l)
-(( slot_count >= 38 )) || die "Published staging has $slot_count files, expected 38"
+(( slot_count == NFILES )) || die "Published staging has $slot_count files, expected $NFILES"
 
 echo "$A_VERSION" > .slot-a-baseline     # local: verify.sh checks that Slot A is unchanged after the reboot
+
+# Mandatory independent verification (status.sh over the same SSH session) before any reboot advice.
+echo ''
+echo 'Verifying the queued update with status.sh ...'
+st_out="$TMP/status.out"
+st_rc=0
+NBT_SSH_CONTROL="$TMP/s" bash ./status.sh "$PORT" > "$st_out" 2>&1 < /dev/null || st_rc=$?
+cat "$st_out"
+if (( st_rc != 0 )) || ! grep -q '^  pending-update: VALID$' "$st_out"; then
+  die 'Queued update NOT verified by status.sh (exit '"$st_rc"'). Do NOT reboot. Fix or investigate first.'
+fi
+
 echo ''
 echo 'QUEUED OK: install b'
 echo "Version: $B_VERSION"
-echo '38/38 files verified.'
+echo "$NFILES/$NFILES files verified (status.sh: pending-update VALID)."
 echo ''
 echo 'Next steps:'
 echo '1. Perform ONE normal reboot manually (park, stable power).'

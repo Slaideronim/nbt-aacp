@@ -71,6 +71,10 @@ def sums_text(files):
     return ''.join('%s  %s\n' % (hashlib.sha256(files[n]).hexdigest(), n) for n in sorted(files) if n != 'SHA256SUMS').encode()
 
 
+def _files_tsv():
+    return ''.join('%s\t%s\n' % (inv.SLOT_FILES[n][0], n) for n in sorted(inv.SLOT_FILES)) + '644\t%s\n' % inv.INVENTORY_NAME
+
+
 def collect(built, manifest, version, pem_dir):
     """The package's files: {relative path: (bytes, mode)} from the built folder and the payload manifest."""
     files = {}
@@ -85,6 +89,7 @@ def collect(built, manifest, version, pem_dir):
             raise WifiError('slot file %s is empty' % name)
         files['slot/' + name] = (data, inv.SLOT_FILES[name][0])
     files['slot/version'] = ((version + '\n').encode(), inv.SLOT_FILES['version'][0])
+    files['slot/' + inv.INVENTORY_NAME] = (inv.build_inventory(version, {n[5:]: (m, d) for n, (d, m) in files.items() if n.startswith('slot/')}), '644')
     for name in inv.MANDATORY_SLOT_BINARIES:
         if not files['slot/' + name][0]:
             raise WifiError('mandatory %s is empty' % name)
@@ -102,7 +107,7 @@ def collect(built, manifest, version, pem_dir):
         files['verify/rt/' + name] = (e['data'], '644')
     for name in SCRIPTS:
         files[name] = ((ROOT / 'installer' / 'wifi' / name).read_bytes(), '755' if name in EXEC else '644')
-    files['FILES.tsv'] = (''.join('%s\t%s\n' % (inv.SLOT_FILES[n][0], n) for n in sorted(inv.SLOT_FILES)).encode(), '644')
+    files['FILES.tsv'] = (_files_tsv().encode(), '644')
     files['MANDATORY.txt'] = (''.join(n + '\n' for n in inv.MANDATORY_SLOT_BINARIES).encode(), '644')
     files['SHA256SUMS'] = (sums_text({n: d for n, (d, _m) in files.items()}), '644')
     return files
@@ -141,7 +146,7 @@ def verify_wifi_zip(zip_path, built, repo, pem_dir, version):
             if (i.external_attr >> 16) & 0o170000 not in (0o100000,):
                 bad.append('not a regular file: %s' % n)
             files[n[len(PKG_NAME) + 1:]] = z.read(i)
-    want = {'slot/' + n for n in inv.SLOT_FILES} | {'verify/plugin/' + n for n in inv.PLUGIN_FILES} | \
+    want = {'slot/' + n for n in inv.SLOT_FILES} | {'slot/' + inv.INVENTORY_NAME} | {'verify/plugin/' + n for n in inv.PLUGIN_FILES} | \
            {'verify/plugin/COMPATIBLE.tsv'} | {'verify/rt/' + n for n in RT_VERIFY} | set(SCRIPTS) | \
            {'FILES.tsv', 'MANDATORY.txt', 'SHA256SUMS'}
     if set(files) != want:
@@ -153,8 +158,14 @@ def verify_wifi_zip(zip_path, built, repo, pem_dir, version):
     for n in SCRIPTS:
         if files[n] != (repo / 'installer' / 'wifi' / n).read_bytes():
             bad.append('%s differs from installer/wifi/%s' % (n, n))
-    if files['FILES.tsv'].decode().splitlines() != ['%s\t%s' % (inv.SLOT_FILES[n][0], n) for n in sorted(inv.SLOT_FILES)]:
-        bad.append('FILES.tsv is not the 38-file inventory with its modes')
+    if files['FILES.tsv'].decode() != _files_tsv():
+        bad.append('FILES.tsv is not the 38-file inventory + release.inv with its modes')
+    try:
+        exp_inv = inv.build_inventory(version, {n[5:]: (m, files[n]) for n, m in [('slot/' + k, v[0]) for k, v in inv.SLOT_FILES.items()]})
+        if files['slot/' + inv.INVENTORY_NAME] != exp_inv:
+            bad.append('slot/release.inv does not describe the package slot files')
+    except (ValueError, KeyError) as e:
+        bad.append('slot/release.inv: %s' % e)
     if files['MANDATORY.txt'].decode().split() != inv.MANDATORY_SLOT_BINARIES:
         bad.append('MANDATORY.txt is not the 22 mandatory files')
     for name, (mode, origin, rel) in inv.SLOT_FILES.items():

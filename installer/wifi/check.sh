@@ -18,7 +18,7 @@ sha256sum -c SHA256SUMS --quiet || { echo 'STOP: Local package integrity check f
 [[ -f common.sh ]] || { echo 'STOP: common.sh not found in package'; exit 1; }
 . ./common.sh
 pkg_check
-echo "Package OK: $(cat slot/version), 38 files, $(wc -l < MANDATORY.txt | tr -d ' ') mandatory files present."
+echo "Package OK: $(cat slot/version), $NFILES files, $(wc -l < MANDATORY.txt | tr -d ' ') mandatory files present."
 echo "Connecting to $USER_NAME@$HOST:$PORT (read-only check) ..."
 
 # Only cat, echo, test, uname, id, cksum, df run on the car. No printf, sync, awk, wc or tr there: all parsing is local.

@@ -57,8 +57,11 @@ cmd="$cmd; ls -1d ${U}.wifi-* 2>/dev/null || echo 'none'"
 cmd="$cmd; echo ''; echo '---MARK---'"
 cmd="$cmd; df -kP '$ROOT'"
 
+# install.sh passes its open SSH session (no second password prompt); standalone runs log in themselves
+SSH_REUSE=()
+[[ -n ${NBT_SSH_CONTROL:-} ]] && SSH_REUSE=(-o ControlMaster=no -S "$NBT_SSH_CONTROL")
 out=$(ssh -p "$PORT" -o ConnectTimeout=15 -o StrictHostKeyChecking=ask \
-  -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAuthentication=no \
+  -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAuthentication=no "${SSH_REUSE[@]}" \
   -T "$USER_NAME@$HOST" "$cmd" 2>&1 | tr -d '\r') || { echo "SSH connection failed."; exit 1; }
 
 # All parsing done locally in Termux

@@ -104,6 +104,9 @@ class WifiFixture(EntryPointFixture):
         code = self.svc.run()
         if code == 1:
             self.car_fs.write(INFO, 'running=b\nselected=b')
+            # the started slot's native_service is a running process (pidin ar); before the boot there is none
+            (self.state / 'pidin_output').write_text(
+                '     pid tid name\n       1   1 procnto\n    4100   1 %s/slot-b/native_service\n' % RT)
         return code
 
 
@@ -117,8 +120,8 @@ class TestWifiPackageBuild(WifiFixture, unittest.TestCase):
                   'MANDATORY.txt', 'verify/plugin/libNbtAndroidAuto.so', 'verify/plugin/NbtAndroidAuto.manifest',
                   'verify/plugin/COMPATIBLE.tsv'):
             self.assertIn(n, names)
-        self.assertEqual(len([n for n in names if n.startswith('slot/')]), 38)
-        self.assertEqual({n for n in names if n.startswith('slot/')}, {'slot/' + n for n in inv.SLOT_FILES})
+        self.assertEqual(len([n for n in names if n.startswith('slot/')]), 39)
+        self.assertEqual({n for n in names if n.startswith('slot/')}, {'slot/' + n for n in inv.SLOT_FILES} | {'slot/release.inv'})
         self.assertFalse([n for n in names if 'srm' in n.lower() or 'guard' in n.lower() or n.startswith('sys/')])
         r2 = self.wifi_build(repo, build, out=self.outdir(repo, '2'))
         self.assertEqual(r2.returncode, 0, r2.stderr)
@@ -244,14 +247,14 @@ class TestPackagedScriptsFromTheExtractedZip(WifiFixture, unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('QUEUED OK: install b', r.stdout)
         self.assertEqual(car.read(UPDATE + '/request'), b'install b\n')
-        self.assertEqual(len(list(car.path(UPDATE + '/slot').iterdir())), 38)
+        self.assertEqual(len(list(car.path(UPDATE + '/slot').iterdir())), 39)
         self.assertEqual(self.run_script(pkg, 'status.sh').returncode, 0)
         self.assertEqual(self.run_script(pkg, 'verify.sh').returncode, 1, 'before the reboot slot B does not run')
         self.assertEqual(self.reboot(), 1)
         car.write(RT + '/slot-b/proven', '')
         r = self.run_script(pkg, 'verify.sh')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('38/38 VERIFIED', r.stdout)
+        self.assertIn('39/39 VERIFIED', r.stdout)
         self.assertEqual(car.read(PLUGIN + '/libNbtAndroidAuto.so'), before_loader, 'the shared loader is never replaced')
         self.assertEqual(car.snapshot(RT + '/slot-a'), slot_a_before, 'slot A untouched')
         self.assertFalse(car.exists('/var/opt/sys'))

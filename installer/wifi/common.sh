@@ -2,15 +2,19 @@
 # succeeded, so a changed copy of this file never runs. Local (Termux) code only: nothing here is sent to the car.
 declare -F die >/dev/null || die() { echo "STOP: $*" >&2; exit 1; }
 
-# The package itself: 38 slot files listed once, every MANDATORY.txt name listed, present and non-empty.
+# 38 slot files + release.inv (the boot service's inventory) = NFILES; release.inv is always written LAST.
+NFILES=39
+# The package itself: NFILES files listed once, every MANDATORY.txt name listed, present and non-empty.
 pkg_check() {
   [[ -s slot/version ]] || die 'slot/version not found in package'
   [[ -f FILES.tsv ]] || die 'FILES.tsv not found in package'
   local n u m
   n=$(wc -l < FILES.tsv); n=${n//[[:space:]]/}
-  (( n == 38 )) || die "FILES.tsv has $n entries, expected 38"
+  (( n == NFILES )) || die "FILES.tsv has $n entries, expected $NFILES"
   u=$(cut -f2 FILES.tsv | LC_ALL=C sort -u | wc -l); u=${u//[[:space:]]/}
-  (( u == 38 )) || die "FILES.tsv has duplicate entries ($u unique of $n)"
+  (( u == NFILES )) || die "FILES.tsv has duplicate entries ($u unique of $n)"
+  cut -f2 FILES.tsv | grep -qx -- release.inv || die 'release.inv is not listed in FILES.tsv'
+  [[ -s slot/release.inv ]] || die 'slot/release.inv missing or empty in the package'
   [[ -s MANDATORY.txt ]] || die 'MANDATORY.txt not found in package'
   while IFS= read -r m; do
     [[ $m =~ ^[a-zA-Z0-9_.-]+$ ]] || die "invalid name in MANDATORY.txt: $m"
